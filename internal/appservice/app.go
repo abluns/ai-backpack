@@ -1,6 +1,8 @@
 package appservice
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -167,6 +169,11 @@ func (a *App) Backup() (*BackupResult, error) {
 		return nil, fmt.Errorf("上传快照: %w", err)
 	}
 
+	// 按保留份数清理最旧的云端快照；清理失败不影响本次备份。
+	if cfg.KeepSnapshots > 0 {
+		pruneRemoteSnapshots(client, remoteDir, cfg.KeepSnapshots)
+	}
+
 	cfg.LastBackup = time.Now().Format("2006-01-02 15:04:05")
 	if err := config.Save(cfg); err != nil {
 		return nil, err
@@ -178,6 +185,34 @@ func (a *App) Backup() (*BackupResult, error) {
 		Size:     formatSize(int64(len(snap.Data))),
 		Local:    local,
 	}, nil
+}
+
+// pruneRemoteSnapshots 按 keep 份保留云端快照，删除更早的。keep 上限 5。
+// 快照名以时间戳命名，字典序即时间序；清理失败静默忽略，不影响备份。
+func pruneRemoteSnapshots(client *webdav.Client, remoteDir string, keep int) {
+	if keep < 1 {
+		return
+	}
+	if keep > 5 {
+		keep = 5
+	}
+	files, err := client.List(remoteDir)
+	if err != nil {
+		return
+	}
+	var names []string
+	for _, f := range files {
+		if ValidSnapshotName(f.Name) {
+			names = append(names, f.Name)
+		}
+	}
+	if len(names) <= keep {
+		return
+	}
+	sort.Strings(names)
+	for _, name := range names[:len(names)-keep] {
+		_ = client.Delete(remoteDir + "/" + name)
+	}
 }
 
 // RemoteSnapshot 是远端快照列表项。
@@ -270,7 +305,8 @@ func (a *App) PeekLocal(name string) (*SnapshotInfo, error) {
 }
 
 // PeekRemote 下载远端快照并返回摘要；原始数据一并返回，供确认后恢复复用，避免二次下载。
-func (a *App) PeekRemote(name string) (*SnapshotInfo, []byte, error) {
+// ctx 取消时中止下载。
+func (a *App) PeekRemote(ctx context.Context, name string) (*SnapshotInfo, []byte, error) {
 	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		return nil, nil, err
@@ -280,7 +316,7 @@ func (a *App) PeekRemote(name string) (*SnapshotInfo, []byte, error) {
 	if remoteDir == "" {
 		remoteDir = "ai-config-backup"
 	}
-	data, err := client.Download(remoteDir + "/" + name)
+	data, err := client.DownloadContext(ctx, remoteDir+"/"+name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -293,16 +329,16 @@ func (a *App) PeekRemote(name string) (*SnapshotInfo, []byte, error) {
 
 // RestoreFromData 从 PeekRemote 返回的快照数据执行恢复。
 // onProgress 在每处理完一个条目后回调 (done, total)，可为 nil。
-func (a *App) RestoreFromData(data []byte, onProgress func(done, total int)) (*RestoreResult, error) {
+func (a *App) RestoreFromData(ctx context.Context, data []byte, onProgress func(done, total int)) (*RestoreResult, error) {
 	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		return nil, err
 	}
-	return a.applySnapshot(data, cfg.EncryptionKey, onProgress)
+	return a.applySnapshot(ctx, data, cfg.EncryptionKey, onProgress)
 }
 
 // RestoreFromRemote 从远端下载指定快照并恢复。
-func (a *App) RestoreFromRemote(name string, onProgress func(done, total int)) (*RestoreResult, error) {
+func (a *App) RestoreFromRemote(ctx context.Context, name string, onProgress func(done, total int)) (*RestoreResult, error) {
 	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		return nil, err
@@ -312,15 +348,15 @@ func (a *App) RestoreFromRemote(name string, onProgress func(done, total int)) (
 	if remoteDir == "" {
 		remoteDir = "ai-config-backup"
 	}
-	data, err := client.Download(remoteDir + "/" + name)
+	data, err := client.DownloadContext(ctx, remoteDir+"/"+name)
 	if err != nil {
 		return nil, err
 	}
-	return a.applySnapshot(data, cfg.EncryptionKey, onProgress)
+	return a.applySnapshot(ctx, data, cfg.EncryptionKey, onProgress)
 }
 
 // RestoreLocal 从本地快照恢复。
-func (a *App) RestoreLocal(name string, onProgress func(done, total int)) (*RestoreResult, error) {
+func (a *App) RestoreLocal(ctx context.Context, name string, onProgress func(done, total int)) (*RestoreResult, error) {
 	dir, err := config.SnapshotsDir()
 	if err != nil {
 		return nil, err
@@ -333,10 +369,10 @@ func (a *App) RestoreLocal(name string, onProgress func(done, total int)) (*Rest
 	if err != nil {
 		return nil, err
 	}
-	return a.applySnapshot(data, cfg.EncryptionKey, onProgress)
+	return a.applySnapshot(ctx, data, cfg.EncryptionKey, onProgress)
 }
 
-func (a *App) applySnapshot(data []byte, key string, onProgress func(done, total int)) (*RestoreResult, error) {
+func (a *App) applySnapshot(ctx context.Context, data []byte, key string, onProgress func(done, total int)) (*RestoreResult, error) {
 	plain, err := restore.OpenSnapshot(data, key)
 	if err != nil {
 		return nil, err
@@ -345,20 +381,25 @@ func (a *App) applySnapshot(data []byte, key string, onProgress func(done, total
 	if err != nil {
 		return nil, err
 	}
-	r, err := restore.Restore(plain, home, onProgress)
-	if err != nil {
+	r, err := restore.Restore(ctx, plain, home, onProgress)
+	if err != nil && !errors.Is(err, restore.ErrCancelled) {
 		return nil, err
 	}
-	cfg, err := config.LoadOrCreate()
+	if r == nil {
+		return nil, err
+	}
 	if err == nil {
-		cfg.LastRestore = time.Now().Format("2006-01-02 15:04:05")
-		_ = config.Save(cfg)
+		cfg, cfgErr := config.LoadOrCreate()
+		if cfgErr == nil {
+			cfg.LastRestore = time.Now().Format("2006-01-02 15:04:05")
+			_ = config.Save(cfg)
+		}
 	}
 	return &RestoreResult{
 		Written: r.Written, Overwritten: r.Overwritten,
 		Skipped: r.Skipped, Failed: r.Failed, Errors: r.Errors,
 		SkillsBackup: r.SkillsBackup,
-	}, nil
+	}, err
 }
 
 // ListLocalSnapshots 列出本地快照文件名。

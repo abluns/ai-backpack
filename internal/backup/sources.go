@@ -96,6 +96,49 @@ var sources = []sourceMeta{
 		id: "misc", title: "全局工具", desc: ".mcp.json、.gitconfig、.npmrc",
 		parts: map[string]string{"misc.global": "全局配置文件"},
 	},
+	{
+		id: "vscode", title: "VS Code", desc: "用户设置、快捷键、代码片段与 MCP 配置",
+		parts: map[string]string{"vscode.config": "用户设置与片段"},
+	},
+	{
+		id: "cursor", title: "Cursor", desc: "MCP 配置与 Cursor CLI 配置",
+		parts: map[string]string{"cursor.config": "MCP 与 CLI 配置"},
+	},
+	{
+		id: "windsurf", title: "Windsurf", desc: "MCP 配置",
+		parts: map[string]string{"windsurf.config": "MCP 配置"},
+	},
+	{
+		id: "gemini", title: "Gemini CLI", desc: "settings.json 与 GEMINI.md",
+		parts: map[string]string{"gemini.config": "配置与记忆"},
+	},
+	{
+		id: "qwen", title: "Qwen Code", desc: "settings.json 与 QWEN.md",
+		parts: map[string]string{"qwen.config": "配置与记忆"},
+	},
+	{
+		id: "kiro", title: "Kiro", desc: "MCP 配置与 steering 规则",
+		parts: map[string]string{"kiro.config": "MCP 与规则"},
+	},
+	{
+		id: "zed", title: "Zed", desc: "settings.json（含 MCP 配置）",
+		parts: map[string]string{"zed.config": "配置"},
+	},
+	{
+		id: "pi", title: "Pi CLI", desc: "MCP 配置（技能走 Agents 技能库）",
+		parts: map[string]string{"pi.config": "MCP 配置"},
+	},
+	{
+		id: "omp", title: "Oh My Pi", desc: "omp 全局配置、MCP、规则与自定义命令",
+		parts: map[string]string{
+			"omp.config": "配置与 MCP",
+			"omp.rules":  "规则、命令与提示词",
+		},
+	},
+	{
+		id: "dsh", title: "DSH", desc: "profiles 配置与登录凭证",
+		parts: map[string]string{"dsh.config": "配置与凭证"},
+	},
 }
 
 // selectionParts 返回被勾选的 part ID 列表（用于写入 manifest）。

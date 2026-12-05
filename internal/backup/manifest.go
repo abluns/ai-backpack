@@ -66,7 +66,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 }
 
 // snapshotPath 把本机绝对路径转换为快照内相对路径。
-// 例如 C:\Users\Lai\.claude\CLAUDE.md -> claude/CLAUDE.md。
+// 例如 %USERPROFILE%\.claude\CLAUDE.md -> claude/CLAUDE.md。
 func snapshotPath(home, abs string) (string, error) {
 	rel, err := filepath.Rel(home, abs)
 	if err != nil {
@@ -109,10 +109,31 @@ func LocalPath(home, snapPath string) (string, bool) {
 		return "", false
 	}
 	switch parts[0] {
-	case "agents", "claude", "codex", "hermes", "workbuddy", "copilot", "codebuddy", "zcode", "cc-switch":
+	case "agents", "claude", "codex", "hermes", "workbuddy", "copilot", "codebuddy", "zcode", "cc-switch",
+		"cursor", "gemini", "qwen":
 		parts[0] = "." + parts[0]
-	case "opencode":
+	case "kiro":
+		if len(parts) == 2 && parts[1] == "mcp.json" {
+			return filepath.Join(home, ".kiro", "settings", "mcp.json"), true
+		}
+		parts[0] = ".kiro"
+	case "pi":
+		return filepath.Join(home, ".pi", "agent", filepath.Join(parts[1:]...)), true
+	case "omp":
+		return filepath.Join(home, ".omp", "agent", filepath.Join(parts[1:]...)), true
+	case "dsh":
+		if len(parts) == 2 && parts[1] == "credentials.yaml" {
+			return filepath.Join(home, ".dsh", ".credentials.yaml"), true
+		}
+		parts[0] = ".dsh"
+	case "windsurf-legacy":
+		parts[0] = ".windsurf"
+	case "windsurf":
+		return filepath.Join(home, ".codeium", filepath.Join(parts...)), true
+	case "opencode", "zed":
 		return filepath.Join(home, ".config", filepath.Join(parts...)), true
+	case "vscode":
+		return filepath.Join(home, "AppData", "Roaming", "Code", "User", filepath.Join(parts[1:]...)), true
 	case "mcp.json", "claude.json", "gitconfig", "npmrc":
 		parts[0] = "." + parts[0]
 	}

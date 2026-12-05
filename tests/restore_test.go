@@ -1,6 +1,8 @@
 package tests
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +46,7 @@ func TestRestoreToFreshHome(t *testing.T) {
 	data := buildSnapshot(t, oldHome)
 
 	newHome := t.TempDir()
-	result, err := restore.Restore(data, newHome, nil)
+	result, err := restore.Restore(context.Background(), data, newHome, nil)
 	if err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
@@ -88,7 +90,7 @@ func TestRestoreFileLevelMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := restore.Restore(data, newHome, nil)
+	result, err := restore.Restore(context.Background(), data, newHome, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +115,53 @@ func TestRestoreFileLevelMerge(t *testing.T) {
 	}
 }
 
+func TestRestoreCancelledBeforeStart(t *testing.T) {
+	oldHome := makeHome(t, map[string]string{
+		".agents/skills/tdd/SKILL.md": "v2",
+		".claude/CLAUDE.md":           "rules",
+	})
+	data := buildSnapshot(t, oldHome)
+
+	newHome := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	result, err := restore.Restore(ctx, data, newHome, nil)
+	if !errors.Is(err, restore.ErrCancelled) {
+		t.Fatalf("err = %v, 期望 ErrCancelled", err)
+	}
+	if result == nil || result.Written != 0 || result.Overwritten != 0 {
+		t.Fatalf("取消后不应写入任何文件: %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(newHome, ".claude")); !os.IsNotExist(err) {
+		t.Fatalf(".claude 不应被创建: %v", err)
+	}
+}
+
+func TestRestoreCancelledAfterFirstEntry(t *testing.T) {
+	oldHome := makeHome(t, map[string]string{
+		".claude/CLAUDE.md": "rules",
+		".mcp.json":         "{}",
+	})
+	data := buildSnapshot(t, oldHome)
+
+	newHome := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	result, err := restore.Restore(ctx, data, newHome, func(done, total int) {
+		if done == 1 {
+			cancel()
+		}
+	})
+	if !errors.Is(err, restore.ErrCancelled) {
+		t.Fatalf("err = %v, 期望 ErrCancelled", err)
+	}
+	if result == nil || result.Written != 1 {
+		t.Fatalf("应保留取消前的 1 个文件: %+v", result)
+	}
+}
+
 func TestRestoreSkillsOverwrite(t *testing.T) {
 	oldHome := makeHome(t, map[string]string{
 		".agents/skills/tdd/SKILL.md": "v2",
@@ -125,7 +174,7 @@ func TestRestoreSkillsOverwrite(t *testing.T) {
 		".agents/skills/tdd/extra.md": "extra",
 		".agents/skills/LOCAL.md":     "local only",
 	})
-	result, err := restore.Restore(data, newHome, nil)
+	result, err := restore.Restore(context.Background(), data, newHome, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

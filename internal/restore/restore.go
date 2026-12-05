@@ -4,8 +4,10 @@ package restore
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +18,9 @@ import (
 	"github.com/abluns/ai-config-backup/internal/config"
 	"github.com/abluns/ai-config-backup/internal/crypto"
 )
+
+// ErrCancelled 表示恢复被用户取消。返回的 Result 仍包含取消前已完成的计数。
+var ErrCancelled = errors.New("恢复已取消")
 
 // Result 是恢复结果摘要。
 type Result struct {
@@ -44,7 +49,8 @@ func OpenSnapshot(data []byte, key string) ([]byte, error) {
 
 // Restore 把 zip 内容按清单写回 home 目录。
 // onProgress 在每处理完一个条目后回调 (done, total)，可为 nil。
-func Restore(zipData []byte, home string, onProgress func(done, total int)) (*Result, error) {
+// ctx 取消后在下一个条目开始前停止，已写入的文件不回滚，返回 ErrCancelled 与部分结果。
+func Restore(ctx context.Context, zipData []byte, home string, onProgress func(done, total int)) (*Result, error) {
 	reader, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
 	if err != nil {
 		return nil, err
@@ -60,6 +66,9 @@ func Restore(zipData []byte, home string, onProgress func(done, total int)) (*Re
 	}
 
 	result := &Result{}
+	if ctx.Err() != nil {
+		return result, ErrCancelled
+	}
 
 	// 安全网：快照含 skills 且本机已有 skills 目录时，覆盖前先整体备份原目录。
 	// 备份失败则中止整个恢复，绝不覆盖本机数据。
@@ -74,8 +83,11 @@ func Restore(zipData []byte, home string, onProgress func(done, total int)) (*Re
 			}
 		}
 		if hasSkills {
-			backupPath, err := BackupSkillsDir(home)
+			backupPath, err := BackupSkillsDir(ctx, home)
 			if err != nil {
+				if ctx.Err() != nil {
+					return result, ErrCancelled
+				}
 				return nil, fmt.Errorf("备份现有 skills 失败，已中止恢复: %w", err)
 			}
 			result.SkillsBackup = backupPath
@@ -90,6 +102,9 @@ func Restore(zipData []byte, home string, onProgress func(done, total int)) (*Re
 		}
 	}
 	for i, entry := range entries {
+		if ctx.Err() != nil {
+			return result, ErrCancelled
+		}
 		if err := applyEntry(reader, entry, home, result); err != nil {
 			result.Failed++
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", entry.Path, err))
@@ -97,6 +112,10 @@ func Restore(zipData []byte, home string, onProgress func(done, total int)) (*Re
 		if onProgress != nil {
 			onProgress(i+1, len(entries))
 		}
+	}
+
+	if ctx.Err() != nil {
+		return result, ErrCancelled
 	}
 
 	// CC Switch 配置表写回。

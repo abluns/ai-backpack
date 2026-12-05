@@ -40,6 +40,15 @@ type Config struct {
 	// AutoBackup 开启后，软件运行期间按 AutoBackupHours 间隔自动备份。
 	AutoBackup      bool `json:"autoBackup,omitempty"`
 	AutoBackupHours int  `json:"autoBackupHours,omitempty"` // 0 视为 24
+
+	// KeepSnapshots 是云端快照保留份数（1-5），0 表示不限制。
+	// 每次备份上传成功后，超出份数的最旧云端快照会被删除；本地副本不受影响。
+	KeepSnapshots int `json:"keepSnapshots,omitempty"`
+
+	// InstalledRelease 记录最近一次成功安装的发行版 tag，InstalledReleaseAt 记录其发布时间。
+	// 同版本号重新发布时，用它判断是否已经安装过，避免反复提示同一个更新。
+	InstalledRelease   string `json:"installedRelease,omitempty"`
+	InstalledReleaseAt string `json:"installedReleaseAt,omitempty"`
 }
 
 // HomeDir 返回当前用户的主目录。

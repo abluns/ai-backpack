@@ -7,6 +7,7 @@
 exe 使用系统默认图标（不嵌入自定义图标）。
 """
 
+import hashlib
 import os
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 EXE = ROOT / "bin" / "ai-config-backup.exe"
+VERSION = os.environ.get("AI_CONFIG_VERSION", sys.argv[1] if len(sys.argv) > 1 else "0.2.0")
 
 
 def run(label, args):
@@ -39,6 +41,7 @@ def main():
     print("AI 配置快照备份 - 一键构建")
     print("=" * 52)
     print(f"项目目录: {ROOT}")
+    print(f"版本号: {VERSION}")
 
     go_files = sorted(ROOT.glob("*.go")) + sorted(ROOT.glob("internal/**/*.go"))
     if not go_files:
@@ -62,16 +65,23 @@ def main():
             "go",
             "build",
             "-trimpath",
-            "-ldflags=-H windowsgui -s -w",
+            f"-ldflags=-H windowsgui -s -w -X main.appVersion={VERSION}",
             "-o",
             EXE,
             ".",
         ],
     )
 
+    # 发行版更新需要 SHA256 校验文件，构建时一并生成。
+    digest = hashlib.sha256(EXE.read_bytes()).hexdigest()
+    sha_file = EXE.with_name(EXE.name + ".sha256")
+    sha_file.write_bytes(f"{digest}  {EXE.name}\n".encode("utf-8"))
+
     size_mb = EXE.stat().st_size / 1024 / 1024
     print("\n" + "=" * 52)
     print(f"构建成功: {EXE}")
+    print(f"校验文件: {sha_file}")
+    print(f"版本: {VERSION}")
     print(f"体积: {size_mb:.2f} MB")
     print("=" * 52)
 

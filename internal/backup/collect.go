@@ -89,6 +89,51 @@ var rules = []sourceRule{
 	{src: ".npmrc", dst: "npmrc", part: "misc.global"},
 	{src: ".cc-switch/settings.json", dst: "cc-switch/settings.json", part: "ccswitch.config"},
 	{src: ".cc-switch/workbuddy_accounts.json", dst: "cc-switch/workbuddy_accounts.json", part: "ccswitch.config"},
+
+	{src: "AppData/Roaming/Code/User/settings.json", dst: "vscode/settings.json", part: "vscode.config"},
+	{src: "AppData/Roaming/Code/User/keybindings.json", dst: "vscode/keybindings.json", part: "vscode.config"},
+	{src: "AppData/Roaming/Code/User/mcp.json", dst: "vscode/mcp.json", part: "vscode.config"},
+	{src: "AppData/Roaming/Code/User/snippets", dst: "vscode/snippets", recursive: true, part: "vscode.config"},
+
+	{src: ".cursor/mcp.json", dst: "cursor/mcp.json", part: "cursor.config"},
+	{src: ".cursor/cli-config.json", dst: "cursor/cli-config.json", part: "cursor.config"},
+
+	{src: ".codeium/windsurf/mcp_config.json", dst: "windsurf/mcp_config.json", part: "windsurf.config"},
+	{src: ".windsurf/mcp_config.json", dst: "windsurf-legacy/mcp_config.json", part: "windsurf.config"},
+
+	{src: ".gemini/settings.json", dst: "gemini/settings.json", part: "gemini.config"},
+	{src: ".gemini/GEMINI.md", dst: "gemini/GEMINI.md", part: "gemini.config"},
+
+	{src: ".qwen/settings.json", dst: "qwen/settings.json", part: "qwen.config"},
+	{src: ".qwen/QWEN.md", dst: "qwen/QWEN.md", part: "qwen.config"},
+
+	{src: ".kiro/settings/mcp.json", dst: "kiro/mcp.json", part: "kiro.config"},
+	{src: ".kiro/steering", dst: "kiro/steering", recursive: true, part: "kiro.config"},
+
+	{src: ".config/zed/settings.json", dst: "zed/settings.json", part: "zed.config"},
+
+	{src: ".pi/agent/mcp.json", dst: "pi/mcp.json", part: "pi.config"},
+
+	// Oh My Pi：用户级目录 ~/.omp/agent（含 profile 时为 ~/.omp/profiles/<名>/agent）。
+	{src: ".omp/agent/config.yml", dst: "omp/config.yml", part: "omp.config"},
+	{src: ".omp/agent/config.yaml", dst: "omp/config.yaml", part: "omp.config"},
+	{src: ".omp/agent/mcp.json", dst: "omp/mcp.json", part: "omp.config"},
+	{src: ".omp/agent/AGENTS.md", dst: "omp/AGENTS.md", part: "omp.rules"},
+	{src: ".omp/agent/SYSTEM.md", dst: "omp/SYSTEM.md", part: "omp.rules"},
+	{src: ".omp/agent/RULES.md", dst: "omp/RULES.md", part: "omp.rules"},
+	{src: ".omp/agent/commands", dst: "omp/commands", recursive: true, part: "omp.rules"},
+	{src: ".omp/agent/prompts", dst: "omp/prompts", recursive: true, part: "omp.rules"},
+	{src: ".omp/agent/rules", dst: "omp/rules", recursive: true, part: "omp.rules"},
+	{src: ".omp/agent/hooks", dst: "omp/hooks", recursive: true, part: "omp.rules"},
+	{src: ".omp/agent/tools", dst: "omp/tools", recursive: true, part: "omp.rules"},
+	{src: ".omp/agent/agents", dst: "omp/agents", recursive: true, part: "omp.rules"},
+	{src: ".omp/agent/extensions", dst: "omp/extensions", recursive: true, part: "omp.config"},
+
+	{src: ".dsh/.credentials.yaml", dst: "dsh/credentials.yaml", part: "dsh.config"},
+	{src: ".dsh/profiles", dst: "dsh/profiles", recursive: true, part: "dsh.config"},
+
+	{src: ".zcode/v2/config.json", dst: "zcode/v2/config.json", part: "zcode.config"},
+	{src: ".zcode/v2/credentials.json", dst: "zcode/v2/credentials.json", part: "zcode.config"},
 }
 
 // CollectedFile 是一个待备份文件：来源绝对路径与快照内相对路径。

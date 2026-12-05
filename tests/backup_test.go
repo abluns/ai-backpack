@@ -143,12 +143,24 @@ func TestBuildEncrypted(t *testing.T) {
 func TestLocalPathMapping(t *testing.T) {
 	home := `C:\Users\NewUser`
 	cases := map[string]string{
-		"agents/skills/tdd/SKILL.md":   filepath.Join(home, ".agents", "skills", "tdd", "SKILL.md"),
-		"claude/CLAUDE.md":             filepath.Join(home, ".claude", "CLAUDE.md"),
-		"opencode/opencode.json":       filepath.Join(home, ".config", "opencode", "opencode.json"),
-		"mcp.json":                     filepath.Join(home, ".mcp.json"),
-		"cc-switch/settings.json":      filepath.Join(home, ".cc-switch", "settings.json"),
-		"workbuddy/personal/MEMORY.md": filepath.Join(home, ".workbuddy", "personal", "MEMORY.md"),
+		"agents/skills/tdd/SKILL.md":      filepath.Join(home, ".agents", "skills", "tdd", "SKILL.md"),
+		"claude/CLAUDE.md":                filepath.Join(home, ".claude", "CLAUDE.md"),
+		"opencode/opencode.json":          filepath.Join(home, ".config", "opencode", "opencode.json"),
+		"mcp.json":                        filepath.Join(home, ".mcp.json"),
+		"cc-switch/settings.json":         filepath.Join(home, ".cc-switch", "settings.json"),
+		"workbuddy/personal/MEMORY.md":    filepath.Join(home, ".workbuddy", "personal", "MEMORY.md"),
+		"cursor/mcp.json":                 filepath.Join(home, ".cursor", "mcp.json"),
+		"windsurf/mcp_config.json":        filepath.Join(home, ".codeium", "windsurf", "mcp_config.json"),
+		"windsurf-legacy/mcp_config.json": filepath.Join(home, ".windsurf", "mcp_config.json"),
+		"gemini/settings.json":            filepath.Join(home, ".gemini", "settings.json"),
+		"qwen/QWEN.md":                    filepath.Join(home, ".qwen", "QWEN.md"),
+		"kiro/steering/product.md":        filepath.Join(home, ".kiro", "steering", "product.md"),
+		"zed/settings.json":               filepath.Join(home, ".config", "zed", "settings.json"),
+		"pi/mcp.json":                     filepath.Join(home, ".pi", "agent", "mcp.json"),
+		"omp/config.yml":                  filepath.Join(home, ".omp", "agent", "config.yml"),
+		"omp/commands/review.md":          filepath.Join(home, ".omp", "agent", "commands", "review.md"),
+		"dsh/credentials.yaml":            filepath.Join(home, ".dsh", ".credentials.yaml"),
+		"vscode/settings.json":            filepath.Join(home, "AppData", "Roaming", "Code", "User", "settings.json"),
 	}
 	for snap, want := range cases {
 		got, ok := backup.LocalPath(home, snap)
@@ -260,6 +272,116 @@ func TestDiscoverSources(t *testing.T) {
 		if !p.Found {
 			t.Errorf("claude part %s 应检测到", p.ID)
 		}
+	}
+}
+
+func TestCommonIDESources(t *testing.T) {
+	home := t.TempDir()
+	files := map[string]string{
+		".cursor/mcp.json":                           `{}`,
+		".codeium/windsurf/mcp_config.json":          `{}`,
+		".gemini/settings.json":                      `{}`,
+		".qwen/settings.json":                        `{}`,
+		".kiro/settings/mcp.json":                    `{}`,
+		".kiro/steering/product.md":                  "steering",
+		".config/zed/settings.json":                  `{}`,
+		".pi/agent/mcp.json":                         `{}`,
+		".omp/agent/config.yml":                      "model: x\n",
+		".omp/agent/mcp.json":                        `{}`,
+		".omp/agent/commands/review.md":              "review",
+		".dsh/.credentials.yaml":                     "version: 1\n",
+		".dsh/profiles/desktop/cordis.patch.yml":     "a: 1\n",
+		"AppData/Roaming/Code/User/settings.json":    `{}`,
+		"AppData/Roaming/Code/User/snippets/go.json": `{}`,
+	}
+	for rel, body := range files {
+		p := filepath.Join(home, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	infos := backup.DiscoverSources(home)
+	byID := make(map[string]backup.SourceInfo)
+	for _, s := range infos {
+		byID[s.ID] = s
+	}
+	for _, id := range []string{"cursor", "windsurf", "gemini", "qwen", "kiro", "zed", "pi", "omp", "dsh", "vscode"} {
+		s, ok := byID[id]
+		if !ok {
+			t.Fatalf("缺少来源 %s", id)
+		}
+		if !s.Found {
+			t.Errorf("%s 应检测到", id)
+		}
+		if len(s.Parts) == 0 {
+			t.Errorf("%s 应有可勾选子项", id)
+		}
+	}
+
+	collected, err := backup.CollectSelected(home, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]bool)
+	for _, f := range collected {
+		got[f.Snap] = true
+	}
+	want := []string{
+		"cursor/mcp.json",
+		"windsurf/mcp_config.json",
+		"gemini/settings.json",
+		"qwen/settings.json",
+		"kiro/mcp.json",
+		"kiro/steering/product.md",
+		"omp/config.yml",
+		"omp/mcp.json",
+		"omp/commands/review.md",
+		"zed/settings.json",
+		"pi/mcp.json",
+		"dsh/credentials.yaml",
+		"dsh/profiles/desktop/cordis.patch.yml",
+		"vscode/settings.json",
+		"vscode/snippets/go.json",
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Errorf("缺少收集项 %s（实际: %v）", w, got)
+		}
+	}
+
+	// 快照路径必须能映射回原位置（新来源的还原对称性）。
+	for _, snap := range want {
+		abs, ok := backup.LocalPath(home, snap)
+		if !ok {
+			t.Fatalf("LocalPath(%s) 拒绝", snap)
+		}
+		if _, err := os.Stat(abs); err != nil {
+			t.Errorf("LocalPath(%s) = %q，原文件不存在: %v", snap, abs, err)
+		}
+	}
+}
+
+func TestSelectedSemantics(t *testing.T) {
+	// nil 视为全部纳入。
+	if !backup.Selected(nil, "claude.config") {
+		t.Error("nil selection 应视为选中")
+	}
+	// 缺 key 视为纳入（升级后新增子项默认备份）。
+	sel := map[string]bool{"claude.config": false}
+	if !backup.Selected(sel, "vscode.config") {
+		t.Error("缺 key 的子项应视为选中")
+	}
+	// 显式 false 才排除，显式 true 纳入。
+	if backup.Selected(sel, "claude.config") {
+		t.Error("显式 false 应排除")
+	}
+	sel["claude.config"] = true
+	if !backup.Selected(sel, "claude.config") {
+		t.Error("显式 true 应纳入")
 	}
 }
 

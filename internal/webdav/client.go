@@ -3,6 +3,7 @@ package webdav
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -32,11 +33,16 @@ func New(baseURL, username, password string) *Client {
 }
 
 func (c *Client) do(method, rel string, body io.Reader, headers map[string]string) (*http.Response, error) {
+	return c.doCtx(context.Background(), method, rel, body, headers)
+}
+
+// doCtx 与 do 相同，但请求随 ctx 取消，用于下载快照等可中止的长操作。
+func (c *Client) doCtx(ctx context.Context, method, rel string, body io.Reader, headers map[string]string) (*http.Response, error) {
 	u, err := url.Parse(c.baseURL + strings.TrimLeft(rel, "/"))
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(method, u.String(), body)
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +125,12 @@ func (c *Client) Delete(remotePath string) error {
 
 // Download 下载远端文件。
 func (c *Client) Download(remotePath string) ([]byte, error) {
-	resp, err := c.do("GET", remotePath, nil, nil)
+	return c.DownloadContext(context.Background(), remotePath)
+}
+
+// DownloadContext 下载远端文件，ctx 取消时立即中止请求。
+func (c *Client) DownloadContext(ctx context.Context, remotePath string) ([]byte, error) {
+	resp, err := c.doCtx(ctx, "GET", remotePath, nil, nil)
 	if err != nil {
 		return nil, err
 	}

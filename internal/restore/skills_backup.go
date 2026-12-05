@@ -1,6 +1,7 @@
 package restore
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -14,7 +15,8 @@ const skillsBackupPrefix = "skills-backup-"
 
 // BackupSkillsDir 把 .agents/skills/ 整体复制到带时间戳的平级目录。
 // 返回备份目录路径。目录不存在时不产生备份，返回空字符串。
-func BackupSkillsDir(home string) (string, error) {
+// ctx 取消后停止复制，返回 context.Canceled。
+func BackupSkillsDir(ctx context.Context, home string) (string, error) {
 	src := filepath.Join(home, ".agents", "skills")
 	info, err := os.Stat(src)
 	if err != nil {
@@ -36,17 +38,22 @@ func BackupSkillsDir(home string) (string, error) {
 		dst = filepath.Join(parent, skillsBackupPrefix+time.Now().Format("20060102-150405")+fmt.Sprintf("-%d", i))
 	}
 
-	if err := copyTree(src, dst); err != nil {
+	if err := copyTree(ctx, src, dst); err != nil {
+		// 取消或失败时清掉刚创建的不完整副本，避免留下半个备份目录。
+		_ = os.RemoveAll(dst)
 		return "", err
 	}
 	return dst, nil
 }
 
-// copyTree 递归复制目录，跳过符号链接，保留文件内容。
-func copyTree(src, dst string) error {
+// copyTree 递归复制目录，跳过符号链接，保留文件内容；每个条目开始前检查是否取消。
+func copyTree(ctx context.Context, src, dst string) error {
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
