@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,12 +24,18 @@ type Client struct {
 }
 
 // New 创建客户端。baseURL 为完整 WebDAV 地址，如 https://dav.example.com/dav/。
+// 不设整体 Timeout：慢速网盘上几 MB 的快照可能要十几分钟，整体超时会让恢复必然失败。
+// 用 ResponseHeaderTimeout 兜住“连上了但不回响应”，下载停滞由 DownloadContext 的看门狗处理。
 func New(baseURL, username, password string) *Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 60 * time.Second
+	transport.TLSHandshakeTimeout = 20 * time.Second
+	transport.IdleConnTimeout = 90 * time.Second
 	return &Client{
 		baseURL:  strings.TrimRight(baseURL, "/") + "/",
 		username: username,
 		password: password,
-		http:     &http.Client{Timeout: 5 * time.Minute},
+		http:     &http.Client{Transport: transport},
 	}
 }
 
@@ -92,10 +99,51 @@ func (c *Client) MkdirAll(remoteDir string) error {
 
 // Upload 上传数据到远端路径。
 func (c *Client) Upload(remotePath string, data []byte) error {
-	resp, err := c.do("PUT", remotePath, bytes.NewReader(data), map[string]string{
-		"Content-Type": "application/octet-stream",
-	})
+	return c.UploadContextProgress(context.Background(), remotePath, data, nil)
+}
+
+// uploadStall 是上传停滞判定：连续这么久没有写出任何字节就中止。
+const uploadStall = 60 * time.Second
+
+// UploadContextProgress 上传数据到远端路径，ctx 取消时中止请求；
+// progress 回调 (已发送字节, 总字节)，可为 nil。连续 uploadStall 没有进展视为停滞并中止。
+func (c *Client) UploadContextProgress(ctx context.Context, remotePath string, data []byte, progress func(done, total int64)) error {
+	u, err := url.Parse(c.baseURL + strings.TrimLeft(remotePath, "/"))
 	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var stalled atomic.Bool
+	timer := time.AfterFunc(uploadStall, func() {
+		stalled.Store(true)
+		cancel()
+	})
+	defer timer.Stop()
+
+	total := int64(len(data))
+	body := &progressReader{
+		r:     bytes.NewReader(data),
+		total: total,
+		fn:    progress,
+		onRead: func() {
+			timer.Reset(uploadStall)
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u.String(), body)
+	if err != nil {
+		return err
+	}
+	req.ContentLength = total
+	req.SetBasicAuth(c.username, c.password)
+	req.Header.Set("Content-Type", "application/octet-stream")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if stalled.Load() {
+			return fmt.Errorf("上传停滞超过 %s，已中止（已发送 %d / %d 字节）", uploadStall, body.done, total)
+		}
 		return err
 	}
 	defer resp.Body.Close()
@@ -104,6 +152,29 @@ func (c *Client) Upload(remotePath string, data []byte) error {
 		return fmt.Errorf("上传失败: HTTP %s", resp.Status)
 	}
 	return nil
+}
+
+// progressReader 在读取时推进计数并回调，用于上传进度与停滞看门狗。
+type progressReader struct {
+	r      io.Reader
+	done   int64
+	total  int64
+	fn     func(done, total int64)
+	onRead func()
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.done += int64(n)
+		if p.onRead != nil {
+			p.onRead()
+		}
+		if p.fn != nil {
+			p.fn(p.done, p.total)
+		}
+	}
+	return n, err
 }
 
 // Delete 删除远端文件。404 视为幂等成功（目标本就不存在）。
@@ -128,8 +199,22 @@ func (c *Client) Download(remotePath string) ([]byte, error) {
 	return c.DownloadContext(context.Background(), remotePath)
 }
 
+// downloadStall 是下载停滞判定：连续这么久没有收到任何字节就中止。
+// 慢速但仍在传输的连接不受影响（每收到数据就重置计时）。
+const downloadStall = 60 * time.Second
+
 // DownloadContext 下载远端文件，ctx 取消时立即中止请求。
 func (c *Client) DownloadContext(ctx context.Context, remotePath string) ([]byte, error) {
+	return c.DownloadContextProgress(ctx, remotePath, nil)
+}
+
+// DownloadContextProgress 与 DownloadContext 相同，并回调下载进度 (已收字节, 总字节)。
+// 总字节未知时为 -1。连续 downloadStall 没有数据视为连接停滞并中止，
+// 避免慢速网盘上静默挂死。
+func (c *Client) DownloadContextProgress(ctx context.Context, remotePath string, progress func(done, total int64)) ([]byte, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	resp, err := c.doCtx(ctx, "GET", remotePath, nil, nil)
 	if err != nil {
 		return nil, err
@@ -139,7 +224,42 @@ func (c *Client) DownloadContext(ctx context.Context, remotePath string) ([]byte
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return nil, fmt.Errorf("下载失败: HTTP %s", resp.Status)
 	}
-	return io.ReadAll(resp.Body)
+
+	var stalled atomic.Bool
+	timer := time.AfterFunc(downloadStall, func() {
+		stalled.Store(true)
+		cancel()
+	})
+	defer timer.Stop()
+
+	total := resp.ContentLength
+	buf := &bytes.Buffer{}
+	if total > 0 {
+		buf.Grow(int(min(total, 8<<20)))
+	}
+	chunk := make([]byte, 32*1024)
+	var done int64
+	for {
+		n, readErr := resp.Body.Read(chunk)
+		if n > 0 {
+			buf.Write(chunk[:n])
+			done += int64(n)
+			timer.Reset(downloadStall)
+			if progress != nil {
+				progress(done, total)
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			if stalled.Load() {
+				return nil, fmt.Errorf("下载停滞超过 %s，已中止（已收 %d 字节）", downloadStall, done)
+			}
+			return nil, readErr
+		}
+	}
+	return buf.Bytes(), nil
 }
 
 // RemoteFile 是远端目录下的一个文件。
@@ -179,6 +299,11 @@ func (c *Client) List(remoteDir string) ([]RemoteFile, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		// 目标目录尚未创建（新换的网盘第一次使用），视为空列表而不是错误。
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return nil, nil
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return nil, fmt.Errorf("列目录失败: HTTP %s", resp.Status)

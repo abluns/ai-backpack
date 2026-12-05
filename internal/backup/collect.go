@@ -10,11 +10,14 @@ import (
 
 // sourceRule 定义一条备份规则：来源相对主目录的路径、快照内路径、是否递归，
 // 以及所属的备份子项（Part，见 sources.go）。
+// prefix 非空时，src 是一个目录，收集该目录下文件名以 prefix 开头的普通文件
+// （用于 settings.json-aiping 这类同前缀的多套配置）。
 type sourceRule struct {
 	src       string
 	dst       string
 	recursive bool
 	part      string
+	prefix    string
 }
 
 // memoryNames 是白名单目录树下自动纳入的记忆类文件名。
@@ -51,6 +54,9 @@ var rules = []sourceRule{
 
 	{src: ".claude/CLAUDE.md", dst: "claude/CLAUDE.md", part: "claude.config"},
 	{src: ".claude/settings.json", dst: "claude/settings.json", part: "claude.config"},
+	// settings.json-aiping / -longcat 等按服务商留存的多套配置。
+	{src: ".claude", dst: "claude", prefix: "settings.json", part: "claude.config"},
+	{src: ".claude/config.json", dst: "claude/config.json", part: "claude.config"},
 	{src: ".claude/commands", dst: "claude/commands", recursive: true, part: "claude.commands"},
 	{src: ".claude/output-styles", dst: "claude/output-styles", recursive: true, part: "claude.commands"},
 	{src: ".claude/projects", dst: "claude/projects", recursive: true, part: "claude.memory"},
@@ -87,6 +93,8 @@ var rules = []sourceRule{
 	{src: ".mcp.json", dst: "mcp.json", part: "misc.global"},
 	{src: ".gitconfig", dst: "gitconfig", part: "misc.global"},
 	{src: ".npmrc", dst: "npmrc", part: "misc.global"},
+	{src: ".config/git/config", dst: "git/config", part: "misc.global"},
+	{src: ".config/git/ignore", dst: "git/ignore", part: "misc.global"},
 	{src: ".cc-switch/settings.json", dst: "cc-switch/settings.json", part: "ccswitch.config"},
 	{src: ".cc-switch/workbuddy_accounts.json", dst: "cc-switch/workbuddy_accounts.json", part: "ccswitch.config"},
 
@@ -169,8 +177,30 @@ func CollectSelected(home string, selection map[string]bool) ([]CollectedFile, e
 		if info.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
+		// 前缀规则：收集该目录下文件名以 prefix 开头的普通文件。
+		if rule.prefix != "" && info.IsDir() {
+			entries, err := os.ReadDir(src)
+			if err != nil {
+				return nil, err
+			}
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasPrefix(e.Name(), rule.prefix) {
+					continue
+				}
+				snap := rule.dst + "/" + e.Name()
+				if seen[snap] {
+					continue
+				}
+				seen[snap] = true
+				out = append(out, CollectedFile{Abs: filepath.Join(src, e.Name()), Snap: snap})
+			}
+			continue
+		}
 		if !info.IsDir() {
-			out = append(out, CollectedFile{Abs: src, Snap: rule.dst})
+			if !seen[rule.dst] {
+				seen[rule.dst] = true
+				out = append(out, CollectedFile{Abs: src, Snap: rule.dst})
+			}
 			continue
 		}
 

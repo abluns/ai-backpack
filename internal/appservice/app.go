@@ -123,9 +123,31 @@ func ValidateRemote(cfg *config.Config) error {
 
 // Backup 打包本机配置并上传。上传前先校验并测试 WebDAV，通过后才产生本地备份。
 func (a *App) Backup() (*BackupResult, error) {
-	cfg, err := config.LoadOrCreate()
-	if err != nil {
+	return a.BackupContext(context.Background(), nil, nil, nil)
+}
+
+// BackupContext 与 Backup 相同，额外支持指定配置、取消与进度回调。
+// cfgOverride 非 nil 时用它（表单里刚填但未保存的地址/密码也能直接备份），
+// 否则从磁盘读取。onStage 在进入新阶段时回调："prepare" 收集打包、"upload" 上传；
+// onProgress 在上传时回调 (已发送字节, 总字节)。两个回调都可为 nil。
+func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
+	onStage func(stage string), onProgress func(done, total int64)) (*BackupResult, error) {
+	stage := func(s string) {
+		if onStage != nil {
+			onStage(s)
+		}
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	stage("prepare")
+	cfg := cfgOverride
+	if cfg == nil {
+		loaded, err := config.LoadOrCreate()
+		if err != nil {
+			return nil, err
+		}
+		cfg = loaded
 	}
 	if err := ValidateRemote(cfg); err != nil {
 		return nil, err
@@ -153,6 +175,9 @@ func (a *App) Backup() (*BackupResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	local, err := backup.SaveLocal(snap)
 	if err != nil {
 		return nil, err
@@ -165,7 +190,8 @@ func (a *App) Backup() (*BackupResult, error) {
 	if err := client.MkdirAll(remoteDir); err != nil {
 		return nil, fmt.Errorf("创建远端目录: %w", err)
 	}
-	if err := client.Upload(remoteDir+"/"+snap.Filename, snap.Data); err != nil {
+	stage("upload")
+	if err := client.UploadContextProgress(ctx, remoteDir+"/"+snap.Filename, snap.Data, onProgress); err != nil {
 		return nil, fmt.Errorf("上传快照: %w", err)
 	}
 
@@ -305,8 +331,8 @@ func (a *App) PeekLocal(name string) (*SnapshotInfo, error) {
 }
 
 // PeekRemote 下载远端快照并返回摘要；原始数据一并返回，供确认后恢复复用，避免二次下载。
-// ctx 取消时中止下载。
-func (a *App) PeekRemote(ctx context.Context, name string) (*SnapshotInfo, []byte, error) {
+// ctx 取消时中止下载；onDownload 回调 (已收字节, 总字节)，总字节未知时为 -1，可为 nil。
+func (a *App) PeekRemote(ctx context.Context, name string, onDownload func(done, total int64)) (*SnapshotInfo, []byte, error) {
 	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		return nil, nil, err
@@ -316,7 +342,7 @@ func (a *App) PeekRemote(ctx context.Context, name string) (*SnapshotInfo, []byt
 	if remoteDir == "" {
 		remoteDir = "ai-config-backup"
 	}
-	data, err := client.DownloadContext(ctx, remoteDir+"/"+name)
+	data, err := client.DownloadContextProgress(ctx, remoteDir+"/"+name, onDownload)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -365,6 +365,82 @@ func TestCommonIDESources(t *testing.T) {
 	}
 }
 
+func TestClaudeVariantsAndGitConfig(t *testing.T) {
+	home := t.TempDir()
+	files := map[string]string{
+		".claude/CLAUDE.md":                "global",
+		".claude/settings.json":            `{"a":1}`,
+		".claude/settings.json-aiping":     `{"b":2}`,
+		".claude/settings.json-openrouter": `{"c":3}`,
+		".claude/config.json":              `{"d":4}`,
+		".claude/statusline-command.sh":    "ignored",
+		".config/git/ignore":               "*.log\n",
+	}
+	for rel, body := range files {
+		p := filepath.Join(home, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := backup.CollectSelected(home, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps := make(map[string]bool)
+	for _, f := range got {
+		snaps[f.Snap] = true
+	}
+	want := []string{
+		"claude/CLAUDE.md",
+		"claude/settings.json",
+		"claude/settings.json-aiping",
+		"claude/settings.json-openrouter",
+		"claude/config.json",
+		"git/ignore",
+	}
+	for _, w := range want {
+		if !snaps[w] {
+			t.Errorf("缺少 %s（实际: %v）", w, snaps)
+		}
+	}
+	if snaps["claude/statusline-command.sh"] {
+		t.Error("前缀规则不应收集 settings.json 之外的文件")
+	}
+
+	// 反向映射必须回到原位置。
+	for _, snap := range want {
+		abs, ok := backup.LocalPath(home, snap)
+		if !ok {
+			t.Fatalf("LocalPath(%s) 拒绝", snap)
+		}
+		if _, err := os.Stat(abs); err != nil {
+			t.Errorf("LocalPath(%s) = %q，原文件不存在", snap, abs)
+		}
+	}
+
+	// 取消 claude.config 后，变体与 config.json 都不应再收集。
+	sel := map[string]bool{}
+	infos := backup.DiscoverSources(home)
+	for _, s := range infos {
+		for _, p := range s.Parts {
+			sel[p.ID] = p.ID != "claude.config"
+		}
+	}
+	filtered, err := backup.CollectSelected(home, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range filtered {
+		if strings.HasPrefix(f.Snap, "claude/") && f.Snap != "claude/projects" {
+			t.Errorf("取消 claude.config 后仍收集到 %s", f.Snap)
+		}
+	}
+}
+
 func TestSelectedSemantics(t *testing.T) {
 	// nil 视为全部纳入。
 	if !backup.Selected(nil, "claude.config") {

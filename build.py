@@ -1,97 +1,376 @@
-"""一键构建 ai-config-backup.exe。双击本文件即可运行。
+#!/usr/bin/env python3
+"""ai-config-backup 一键构建。
 
-依次执行：格式化 -> 整理 import -> 静态检查 -> 单元测试 -> 编译 exe。
-任何一步失败立即停止。窗口末尾暂停，方便双击运行时查看结果。
+用法：
+    python build.py                # 版本号取自 main.go 的 appVersion
+    python build.py 0.3.0          # 指定版本号（写入 exe 与校验文件）
+    python build.py --fix          # 先自动 gofmt/goimports 再构建
+    python build.py --skip-tests   # 跳过单元测试，赶时间时用
+    python build.py --check        # 只跑到检查与测试，不产出二进制
 
-界面为 MyGo native UI（纯 Go 自绘），无前端构建链，无 bindings 生成步骤。
-exe 使用系统默认图标（不嵌入自定义图标）。
+流程：
+    1 环境检查         Go 工具链与目标文件占用
+    2 依赖完整性       go mod download 与 go mod verify
+    3 代码格式         gofmt 检查（--fix 时改写），可选 goimports
+    4 静态检查         go vet，装了 staticcheck 也一并跑
+    5 单元测试         go test ./...
+    6 构建与校验       版本注入编译 exe，生成 SHA256 校验文件
+
+产物被正在运行的旧程序占用时，构建器会自动结束该进程再编译。
+退出码：0 成功，1 失败。交互式终端才等待回车，CI 或脚本调用不会卡住。
+界面是 MyGo native UI（纯 Go 自绘），没有前端构建链，也不需要生成 bindings。
 """
 
 import hashlib
 import os
+import platform
+import re
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-EXE = ROOT / "bin" / "ai-config-backup.exe"
-VERSION = os.environ.get("AI_CONFIG_VERSION", sys.argv[1] if len(sys.argv) > 1 else "0.2.0")
+BIN_DIR = ROOT / "bin"
+
+APP_NAME = "ai-config-backup"
+BINARY = APP_NAME + (".exe" if platform.system() == "Windows" else "")
+GO_MODULE = "github.com/abluns/ai-config-backup"
+
+# 版本号只接受 主.次.修订（可带 -后缀，如 0.3.0-rc1），与发行 tag v<版本> 对齐。
+VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
+MAIN_GO_VERSION_RE = re.compile(r'var\s+appVersion\s*=\s*"([^"]*)"')
+
+# 从 main.go 读取默认版本，避免版本号散落在两个地方。
+DEFAULT_VERSION = "0.2.1"
+
+STEP_TOTAL = 6
 
 
-def run(label, args):
-    print(f"\n>>> {label}")
-    print("    " + " ".join(str(a) for a in args))
-    result = subprocess.run([str(a) for a in args], cwd=ROOT)
+def info(message=""):
+    print(message)
+
+
+def step(number, title):
+    info(f"[{number}/{STEP_TOTAL}] {title}")
+
+
+def fail(message):
+    print(f"构建失败：{message}", file=sys.stderr)
+    pause_before_exit()
+    sys.exit(1)
+
+
+def pause_before_exit():
+    """仅交互式终端等待回车；重定向输入或 CI 环境直接返回。"""
+    print()
+    try:
+        if sys.stdin.isatty():
+            input("按回车键退出...")
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
+def run(argv, cwd=ROOT, env=None, capture=False):
+    """执行命令：默认实时打印输出；capture=True 时返回 CompletedProcess 供解析。"""
+    resolved = [str(argv[0])]
+    if platform.system() == "Windows":
+        found = shutil.which(resolved[0])
+        if found:
+            resolved[0] = found
+    resolved += [str(a) for a in argv[1:]]
+    if capture:
+        return subprocess.run(resolved, cwd=str(cwd), env=env, capture_output=True, text=True)
+    return subprocess.run(resolved, cwd=str(cwd), env=env)
+
+
+def tool_version(command, args, strip_prefix=""):
+    result = run([command, *args], capture=True)
+    text = (result.stdout or result.stderr or "").strip().splitlines()
+    version = text[0].strip() if text else "未知"
+    if strip_prefix and version.startswith(strip_prefix):
+        return version[len(strip_prefix):]
+    return version
+
+
+def parse_args(argv):
+    """解析命令行：位置参数是版本号，其余是开关。"""
+    version = os.environ.get("AI_CONFIG_VERSION")
+    options = {"fix": False, "skip_tests": False, "check": False}
+    for arg in argv:
+        if arg == "--fix":
+            options["fix"] = True
+        elif arg == "--skip-tests":
+            options["skip_tests"] = True
+        elif arg == "--check":
+            options["check"] = True
+        elif arg in ("-h", "--help"):
+            info(__doc__)
+            sys.exit(0)
+        elif arg.startswith("-"):
+            fail(f"未知参数 {arg}（可用 --fix / --skip-tests / --check）")
+        else:
+            version = arg
+    if version is None:
+        version = read_default_version()
+    if not VERSION_RE.match(version):
+        fail(f"版本号 {version!r} 不合法，应为 主.次.修订，例如 0.2.1")
+    return version, options
+
+
+def read_default_version():
+    """从 main.go 的 appVersion 取得默认版本，读不到时退回内置值。"""
+    try:
+        text = (ROOT / "main.go").read_text(encoding="utf-8")
+    except OSError:
+        return DEFAULT_VERSION
+    match = MAIN_GO_VERSION_RE.search(text)
+    return match.group(1) if match else DEFAULT_VERSION
+
+
+def go_sources():
+    files = sorted(ROOT.glob("*.go")) + sorted(ROOT.glob("internal/**/*.go"))
+    return files
+
+
+def detect_environment():
+    step(1, "环境检查")
+    go = shutil.which("go")
+    if not go:
+        for candidate in (Path("C:/Program Files/Go/bin/go.exe"), Path("C:/Go/bin/go.exe")):
+            if candidate.exists():
+                go = str(candidate)
+                break
+    if not go:
+        fail("未检测到 go，请安装 Go 并加入 PATH")
+
+    info(f"  Go      : {tool_version(go, ['version'], 'go version ')}")
+    info(f"  平台    : {platform.system()} {platform.machine()}")
+    info(f"  项目    : {ROOT}")
+
+    sources = go_sources()
+    if not sources:
+        fail("未找到 Go 源文件，确认在项目根目录运行")
+    info(f"  源文件  : {len(sources)} 个")
+    info()
+    return go, sources
+
+
+def ensure_dependencies(go):
+    step(2, "依赖完整性")
+    if not (ROOT / "go.sum").exists():
+        fail("go.sum 缺失，无法保证可复现构建")
+    info("  go mod download ...")
+    if run([go, "mod", "download"]).returncode != 0:
+        fail("go mod download 失败，检查 GOPROXY 或网络")
+    if run([go, "mod", "verify"]).returncode != 0:
+        fail("go mod verify 未通过，依赖可能被篡改或缓存损坏")
+    info("  依赖已就绪")
+    info()
+
+
+def check_format(go, sources, fix):
+    step(3, "代码格式")
+    if fix:
+        info("  gofmt -w ...")
+        if run([go, "fmt", "./..."]).returncode != 0:
+            fail("gofmt 改写失败")
+        goimports = shutil.which("goimports") or shutil.which("goimports.exe")
+        if goimports:
+            info("  goimports -w ...")
+            if run([goimports, "-w", *sources]).returncode != 0:
+                fail("goimports 整理 import 失败")
+        else:
+            info("  未装 goimports，跳过 import 分组整理")
+    result = run(["gofmt", "-l", *sources], capture=True)
     if result.returncode != 0:
-        print(f"!!! {label} 失败（退出码 {result.returncode}）")
-        sys.exit(result.returncode)
+        fail("gofmt 检查失败")
+    unformatted = [line for line in (result.stdout or "").splitlines() if line.strip()]
+    if unformatted:
+        info("  以下文件未格式化：")
+        for line in unformatted:
+            info(f"    {line}")
+        fail("代码未格式化，运行 python build.py --fix 自动修正")
+    info("  格式检查通过")
+    info()
 
 
-def gopath_bin(name):
-    result = subprocess.run(
-        ["go", "env", "GOPATH"], cwd=ROOT, capture_output=True, text=True
-    )
-    go_path = result.stdout.strip().splitlines()[0] if result.stdout.strip() else ""
-    return Path(go_path) / "bin" / name if go_path else Path(name)
+def static_checks(go):
+    step(4, "静态检查")
+    info("  go vet ./...")
+    if run([go, "vet", "./..."]).returncode != 0:
+        fail("go vet 未通过")
+    staticcheck = shutil.which("staticcheck") or shutil.which("staticcheck.exe")
+    if staticcheck:
+        info("  staticcheck ./...")
+        if run([staticcheck, "./..."]).returncode != 0:
+            fail("staticcheck 未通过")
+    else:
+        info("  未安装 staticcheck，跳过（go install honnef.co/go/tools/cmd/staticcheck@latest）")
+    info()
+
+
+def run_tests(go, skip):
+    step(5, "单元测试")
+    if skip:
+        info("  已按 --skip-tests 跳过")
+        info()
+        return
+    info("  go test ./...")
+    if run([go, "test", "./..."]).returncode != 0:
+        fail("单元测试未通过，先修复再构建")
+    info()
+
+
+def open_processes(name):
+    """返回当前占用同名可执行文件的进程号，用于给出可操作的报错信息。"""
+    try:
+        if platform.system() == "Windows":
+            result = subprocess.run(
+                ["tasklist", "/FI", f"IMAGENAME eq {name}", "/FO", "CSV", "/NH"],
+                capture_output=True, text=True,
+            )
+            pids = []
+            for line in (result.stdout or "").splitlines():
+                cells = [c.strip('" ') for c in line.split('","')]
+                if len(cells) >= 2 and cells[0].lower() == name.lower() and cells[1].isdigit():
+                    pids.append(cells[1])
+            return pids
+        result = subprocess.run(["pgrep", "-f", name], capture_output=True, text=True)
+        return [p for p in (result.stdout or "").split() if p.strip()]
+    except OSError:
+        return []
+
+
+def kill_processes(pids, name):
+    """结束占用产物的进程。只针对本程序自身的同名进程，动不到其他软件。"""
+    if not pids:
+        return
+    info(f"  检测到 {name} 正在运行（进程 {', '.join(pids)}），先结束它再编译")
+    for pid in pids:
+        try:
+            if platform.system() == "Windows":
+                subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True, text=True)
+            else:
+                subprocess.run(["kill", "-TERM", pid], capture_output=True, text=True)
+        except OSError as exc:
+            info(f"    结束进程 {pid} 失败：{exc}")
+
+
+def wait_released(path, tries=20):
+    """结束进程后文件句柄可能稍晚释放，短暂重试探测可写状态。"""
+    for _ in range(tries):
+        try:
+            with open(path, "r+b"):
+                return True
+        except PermissionError:
+            time.sleep(0.2)
+        except OSError:
+            return False
+    return False
+
+
+def ensure_writable(path):
+    """产物被运行中的本程序占用时自动结束该进程，再编译；
+    仍无法写入才报错，避免 go build 抛出难懂的提示。"""
+    if not path.exists():
+        return
+    try:
+        with open(path, "r+b"):
+            return
+    except PermissionError:
+        pass
+
+    pids = open_processes(path.name)
+    if not pids:
+        fail(f"{path.name} 被占用但找不到对应进程，请手动关闭后重试")
+
+    kill_processes(pids, path.name)
+    # 等进程真正退出，避免紧接着的编译仍撞上句柄。
+    for _ in range(20):
+        if not open_processes(path.name):
+            break
+        time.sleep(0.1)
+    if not wait_released(path):
+        fail(f"已结束 {path.name} 但仍无法写入，请检查是否有其他程序占用")
+    info("  进程已结束，继续构建")
+
+
+def build(go, version):
+    step(6, "构建与校验")
+    BIN_DIR.mkdir(parents=True, exist_ok=True)
+    target = BIN_DIR / BINARY
+    ensure_writable(target)
+
+    env = os.environ.copy()
+    # 清掉外部 GOOS/GOARCH/CGO_ENABLED，保证产出本机可直接运行的程序。
+    for key in ("GOOS", "GOARCH", "CGO_ENABLED"):
+        env.pop(key, None)
+
+    ldflags = f"-s -w -X main.appVersion={version}"
+    if platform.system() == "Windows":
+        ldflags = "-H windowsgui " + ldflags
+    info(f"  go build -trimpath -ldflags=\"{ldflags}\"")
+    if run([go, "build", "-trimpath", f"-ldflags={ldflags}", "-o", target, "."], env=env).returncode != 0:
+        fail("编译失败")
+    if not target.exists():
+        fail("编译报告成功但未找到产物")
+
+    # 自动更新依赖 SHA256 校验文件，与发行版附件一一对应。
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    checksum = target.with_name(target.name + ".sha256")
+    checksum.write_bytes(f"{digest}  {target.name}\n".encode("utf-8"))
+
+    size_mb = target.stat().st_size / 1024 / 1024
+    info()
+    info("  构建成功")
+    info(f"    程序    : {target}")
+    info(f"    校验    : {checksum}")
+    info(f"    版本    : {version}（main.appVersion）")
+    info(f"    体积    : {size_mb:.2f} MB")
+    info(f"    SHA256  : {digest}")
+    info()
+    info("  发布步骤")
+    info(f"    1. 在 GitCode 创建 tag 为 v{version} 的发行版")
+    info(f"    2. 上传 {target.name}（GitCode 会记录 sha256 digest）")
+    info(f"    3. 可选：附上 {checksum.name} 作为旧接口兜底")
+    info()
 
 
 def main():
-    os.chdir(ROOT)
-    print("=" * 52)
-    print("AI 配置快照备份 - 一键构建")
-    print("=" * 52)
-    print(f"项目目录: {ROOT}")
-    print(f"版本号: {VERSION}")
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+    except (AttributeError, OSError):
+        pass
 
-    go_files = sorted(ROOT.glob("*.go")) + sorted(ROOT.glob("internal/**/*.go"))
-    if not go_files:
-        print("!!! 未找到 Go 源文件")
-        sys.exit(1)
+    version, options = parse_args(sys.argv[1:])
+    info("=" * 56)
+    info("AI 配置快照备份 · 构建")
+    info(f"模块 {GO_MODULE}   版本 {version}")
+    info("=" * 56)
+    info()
 
-    go_args = [str(p) for p in go_files]
-    run("格式化 gofmt", ["gofmt", "-w"] + go_args)
+    go, sources = detect_environment()
+    ensure_dependencies(go)
+    check_format(go, sources, options["fix"])
+    static_checks(go)
+    run_tests(go, options["skip_tests"])
+    if options["check"]:
+        info("--check 模式：检查与测试已通过，跳过编译。")
+        pause_before_exit()
+        return
+    build(go, version)
 
-    goimports = gopath_bin("goimports.exe")
-    if goimports.exists():
-        run("整理 import goimports", ["goimports", "-w"] + go_args)
-
-    run("静态检查 go vet", ["go", "vet", "./..."])
-    run("单元测试 go test", ["go", "test", "./..."])
-
-    EXE.parent.mkdir(parents=True, exist_ok=True)
-    run(
-        "编译 exe",
-        [
-            "go",
-            "build",
-            "-trimpath",
-            f"-ldflags=-H windowsgui -s -w -X main.appVersion={VERSION}",
-            "-o",
-            EXE,
-            ".",
-        ],
-    )
-
-    # 发行版更新需要 SHA256 校验文件，构建时一并生成。
-    digest = hashlib.sha256(EXE.read_bytes()).hexdigest()
-    sha_file = EXE.with_name(EXE.name + ".sha256")
-    sha_file.write_bytes(f"{digest}  {EXE.name}\n".encode("utf-8"))
-
-    size_mb = EXE.stat().st_size / 1024 / 1024
-    print("\n" + "=" * 52)
-    print(f"构建成功: {EXE}")
-    print(f"校验文件: {sha_file}")
-    print(f"版本: {VERSION}")
-    print(f"体积: {size_mb:.2f} MB")
-    print("=" * 52)
+    info("全部步骤完成。")
+    pause_before_exit()
 
 
 if __name__ == "__main__":
     try:
         main()
-    except FileNotFoundError as exc:
-        print(f"!!! 找不到命令: {exc}")
-    except Exception as exc:
-        print(f"!!! 构建异常: {exc}")
-    finally:
-        input("\n按回车键退出...")
+    except KeyboardInterrupt:
+        info()
+        info("已取消构建。")
+        sys.exit(1)

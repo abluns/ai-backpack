@@ -130,7 +130,7 @@ func LocalPath(home, snapPath string) (string, bool) {
 		parts[0] = ".windsurf"
 	case "windsurf":
 		return filepath.Join(home, ".codeium", filepath.Join(parts...)), true
-	case "opencode", "zed":
+	case "opencode", "zed", "git":
 		return filepath.Join(home, ".config", filepath.Join(parts...)), true
 	case "vscode":
 		return filepath.Join(home, "AppData", "Roaming", "Code", "User", filepath.Join(parts[1:]...)), true

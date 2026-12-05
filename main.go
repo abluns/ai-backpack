@@ -26,15 +26,18 @@ import (
 )
 
 // presets 服务商预设 → WebDAV 地址。选中即填充，仍可手工修改。
+// InfiniCLOUD（原 TeraCloud）的地址含每个账号自己的子域名，无法统一写死，
+// 预填一份模板，用户把 <你的ID> 换成 My Page 里显示的连接 ID 即可。
 var presets = map[string]string{
-	"坚果云":        "https://dav.jianguoyun.com/dav/",
-	"Koofr":      "https://app.koofr.net/dav/Koofr",
-	"pCloud（美国）": "https://webdav.pcloud.com",
-	"pCloud（欧洲）": "https://ewebdav.pcloud.com",
+	"坚果云":         "https://dav.jianguoyun.com/dav/",
+	"Koofr":       "https://app.koofr.net/dav/Koofr",
+	"InfiniCLOUD": "https://<你的ID>.teracloud.jp/dav/",
+	"pCloud（美国）":  "https://webdav.pcloud.com",
+	"pCloud（欧洲）":  "https://ewebdav.pcloud.com",
 }
 
 // providers 服务商下拉的选项。
-var providers = []string{"自定义", "坚果云", "Koofr", "pCloud（美国）", "pCloud（欧洲）", "自建 / 其他"}
+var providers = []string{"自定义", "坚果云", "Koofr", "InfiniCLOUD", "pCloud（美国）", "pCloud（欧洲）", "自建 / 其他"}
 
 // autoHoursOptions 自动备份间隔下拉选项，与 parseHours 配套。
 var autoHoursOptions = []string{"1 小时", "3 小时", "6 小时", "12 小时", "24 小时", "72 小时"}
@@ -42,8 +45,8 @@ var autoHoursOptions = []string{"1 小时", "3 小时", "6 小时", "12 小时",
 // keepSnapshotOptions 云端快照保留份数下拉选项，0 表示不限制，上限 5。
 var keepSnapshotOptions = []string{"不限", "1 份", "2 份", "3 份", "4 份", "5 份"}
 
-// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.0 覆盖。
-var appVersion = "0.2.0"
+// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.1 覆盖。
+var appVersion = "0.2.1"
 
 const (
 	developerName = "abluns"
@@ -148,6 +151,10 @@ type app struct {
 	localSnapshots  []string
 	remoteSnapshots []appservice.RemoteSnapshot
 	remoteErr       string // 云端列表拉取失败的说明，在快照页内联显示
+	remoteLoading   bool   // 云端列表拉取中（独立于 busy，避免慢网盘锁住全部按钮）
+	// remoteKey 是当前 remoteSnapshots 所属的 WebDAV 目标（地址+账号+根目录）。
+	// 换了服务商或地址后它与当前配置不一致，界面据此丢弃上一台服务器的列表。
+	remoteKey string
 
 	busy bool
 
@@ -187,6 +194,16 @@ type app struct {
 	restoreCancelling bool
 	askCancelRestore  bool
 
+	// 备份进度弹框：backingUp 任务执行中。弹框可收起（任务继续），取消按钮真正中止上传。
+	backingUp        bool
+	backupDlgOpen    bool
+	backupStage      string // "prepare" 收集打包 / "upload" 上传
+	backupProg       int64
+	backupTotal      int64
+	backupStart      time.Time
+	backupCancel     context.CancelFunc
+	backupCancelling bool
+
 	// 更新检查与安装。检查结果只用于「关于」页展示，失败不打扰用户。
 	updateChecking  bool
 	updateChecked   bool
@@ -225,6 +242,7 @@ func main() {
 	}
 	a.autoHours = hoursLabel(cfg.AutoBackupHours)
 	a.keepLabel = keepLabel(cfg.KeepSnapshots)
+	a.remoteKey = remoteIdentity(cfg)
 
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
@@ -286,17 +304,29 @@ func (a *app) sidebar(c *ui.Context) {
 		}).Grow(1).Label("导航").Changed() {
 			a.router.Push(page)
 		}
-		if a.restoring {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 14, 4, 14).Children(func() {
-				ui.Text(c, a.restoreShortStatus()).FontSize(t.FontSize - 2).TextColor(t.Accent).Grow(1).SingleLine()
-				ui.Button(c, "查看").Padding(2, 8).OnClick(func() {
-					a.restoreDlgOpen = true
-					a.win.Invalidate()
-				})
+		switch {
+		case a.backingUp:
+			a.sidebarProgress(c, a.backupShortStatus(), func() {
+				a.backupDlgOpen = true
+				a.win.Invalidate()
+			})
+		case a.restoring:
+			a.sidebarProgress(c, a.restoreShortStatus(), func() {
+				a.restoreDlgOpen = true
+				a.win.Invalidate()
 			})
 		}
 		ui.Text(c, "上次备份 "+backupAgoLabel(a.cfg.LastBackup)).FontSize(t.FontSize-2).
 			TextColor(t.TextMuted).Padding(8, 14, 14, 14).SingleLine()
+	})
+}
+
+// sidebarProgress 是侧边栏底部的任务进度行，附带「查看」按钮重新打开进度弹框。
+func (a *app) sidebarProgress(c *ui.Context, status string, open func()) {
+	t := c.Theme()
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 14, 4, 14).Children(func() {
+		ui.Text(c, status).FontSize(t.FontSize - 2).TextColor(t.Accent).Grow(1).SingleLine()
+		ui.Button(c, "查看").Padding(2, 8).OnClick(open)
 	})
 }
 
@@ -552,6 +582,21 @@ func (a *app) persistSelection() {
 	a.win.Invalidate()
 }
 
+// providerHint 返回服务商相关的地址填写提示，避免用户把模板原样当成真实地址。
+func providerHint(provider string) string {
+	switch provider {
+	case "InfiniCLOUD":
+		return "地址形如 https://<你的ID>.teracloud.jp/dav/，<你的ID> 换成 My Page 里「外部应用连接」显示的连接 ID；" +
+			"需先在 My Page 开启外部应用连接并获取应用密码。"
+	case "Koofr":
+		return "地址形如 https://app.koofr.net/dav/Koofr；密码用「应用密码」（App password），不是登录密码。"
+	case "坚果云":
+		return "密码用「应用密码」，在坚果云网页版「安全选项」里生成。"
+	default:
+		return ""
+	}
+}
+
 func (a *app) formCard(c *ui.Context) {
 	t := c.Theme()
 	card(c, func() {
@@ -577,6 +622,9 @@ func (a *app) formCard(c *ui.Context) {
 		ui.Column(c).Fill().Gap(4).Children(func() {
 			ui.Text(c, "WebDAV 服务器地址").TextColor(t.TextMuted)
 			ui.TextInput(c, &a.cfg.Remote.URL).Fill().Placeholder("https://dav.example.com/dav/")
+			if hint := providerHint(a.cfg.Remote.Provider); hint != "" {
+				ui.Text(c, hint).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+			}
 		})
 		ui.Row(c).Fill().Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
@@ -678,7 +726,7 @@ func (a *app) overviewStatus(configured bool) (string, string) {
 		return "该备份了", fmt.Sprintf("距上次备份已 %s，自动备份%s。", agoLabel(last), boolOnOff(a.cfg.AutoBackup))
 	default:
 		return "备份正常", fmt.Sprintf("上次备份 %s · 云端 %d 份，本地 %d 份。",
-			agoLabel(last), len(a.remoteSnapshots), len(a.localSnapshots))
+			agoLabel(last), len(a.remoteRows()), len(a.localSnapshots))
 	}
 }
 
@@ -772,9 +820,23 @@ func (a *app) contentSummaryCard(c *ui.Context) {
 		default:
 			ui.Text(c, fmt.Sprintf("已选 %d / %d 项", on, total))
 			if len(names) > 0 {
-				ui.Text(c, strings.Join(names, " · ")).TextColor(t.TextMuted).SingleLine()
+				// 用可换行的 chip 行完整展示，每个来源名整体不拆开；
+				// 不用 SingleLine：那会把内容截成省略号。
+				ui.Row(c).Fill().Wrap().Gap(6).Children(func() {
+					for _, name := range names {
+						sourceChip(c, name)
+					}
+				})
 			}
 		}
+	})
+}
+
+// sourceChip 是概览页里的一个来源名标签，整词显示、不省略。
+func sourceChip(c *ui.Context, name string) {
+	t := c.Theme()
+	ui.Row(c).Shrink(0).Padding(2, 8).Radius(t.Radius).Background(t.Surface).Children(func() {
+		ui.Text(c, name).FontSize(t.FontSize - 2).TextColor(t.Text)
 	})
 }
 
@@ -834,9 +896,13 @@ func (a *app) snapshotsPage(c *ui.Context) {
 			if len(rows) > 0 {
 				ui.Text(c, fmt.Sprintf("共 %d 个", len(rows))).TextColor(t.TextMuted)
 			}
-			ui.Button(c, "刷新列表").Disabled(a.busy).OnClick(a.refreshSnapshots)
+			ui.Button(c, "刷新列表").Disabled(a.remoteLoading || a.remoteTargetChanged()).OnClick(a.refreshSnapshots)
 		})
-		if a.remoteErr != "" {
+		switch {
+		case a.remoteTargetChanged():
+			ui.Text(c, "WebDAV 目标已修改，保存配置后会自动刷新云端列表；当前不显示其他服务器上的快照。").
+				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+		case a.remoteErr != "":
 			ui.Text(c, "云端列表暂时无法获取："+a.remoteErr).FontSize(t.FontSize - 2).TextColor(t.Danger)
 		}
 		if len(rows) == 0 {
@@ -1175,9 +1241,10 @@ func (r snapshotRow) location() string {
 // mergedSnapshotRows 把本地与远端快照按名字合并为一列。
 // 两侧都有 → 一行；只在单侧 → 该侧标记。按名字倒序（即时间新→旧）。
 func (a *app) mergedSnapshotRows() []snapshotRow {
-	rows := make([]snapshotRow, 0, len(a.localSnapshots)+len(a.remoteSnapshots))
-	idx := make(map[string]*snapshotRow, len(a.remoteSnapshots))
-	for _, s := range a.remoteSnapshots {
+	remotes := a.remoteRows()
+	rows := make([]snapshotRow, 0, len(a.localSnapshots)+len(remotes))
+	idx := make(map[string]*snapshotRow, len(remotes))
+	for _, s := range remotes {
 		rows = append(rows, snapshotRow{
 			name:      s.Name,
 			meta:      s.Size,
@@ -1204,18 +1271,27 @@ func (a *app) refreshSnapshots() {
 
 // fetchRemoteQuiet 在后台拉取云端列表。失败不弹框，只在快照页内联提示，
 // 避免启动时因网络或配置问题打断用户。
+// 它使用独立的 remoteLoading，不占用全局 busy：慢速网盘下一次列表请求可能要几十秒，
+// 若复用 busy，备份/删除结束后所有操作按钮会被“顺手刷新”长期锁死。
 func (a *app) fetchRemoteQuiet() {
-	if a.busy {
+	if a.remoteLoading {
 		return
 	}
-	a.busy = true
+	// 记录本次请求所属目标：返回时若已切换地址，丢弃旧结果，避免串台。
+	key := a.remoteKey
+	a.remoteLoading = true
 	a.remoteErr = ""
 	a.win.Invalidate()
 	win := a.win
 	go func() {
 		res, err := a.svc.ListRemoteSnapshots()
 		win.Update(func() {
-			a.busy = false
+			a.remoteLoading = false
+			if a.remoteKey != key {
+				// 期间换了 WebDAV 目标，本次结果属于旧服务器，丢弃。
+				a.win.Invalidate()
+				return
+			}
 			if err != nil {
 				a.remoteErr = err.Error()
 			} else {
@@ -1224,6 +1300,27 @@ func (a *app) fetchRemoteQuiet() {
 			a.win.Invalidate()
 		})
 	}()
+}
+
+// remoteRows 返回可展示的云端快照：目标已切换时返回空，避免显示上一台服务器的数据。
+func (a *app) remoteRows() []appservice.RemoteSnapshot {
+	if a.remoteTargetChanged() {
+		return nil
+	}
+	return a.remoteSnapshots
+}
+
+// remoteIdentity 返回一份 WebDAV 目标的标识：地址、账号与根目录。
+// 密码不参与（同一账号换密码仍指向同一份数据），末尾斜杠差异忽略。
+func remoteIdentity(cfg *config.Config) string {
+	return strings.TrimRight(cfg.Remote.URL, "/") + "\x00" +
+		cfg.Remote.Username + "\x00" + cfg.Remote.RootDir
+}
+
+// remoteTargetChanged 判断表单里的 WebDAV 目标是否已与当前云端列表的来源不同。
+// 用于切换地址后不再显示上一台服务器（如 Koofr）的备份列表。
+func (a *app) remoteTargetChanged() bool {
+	return remoteIdentity(a.cfg) != a.remoteKey
 }
 
 // formatCreatedAt 把 manifest 的 RFC3339 时间转为本地可读格式。
@@ -1264,7 +1361,12 @@ func (a *app) beginRestore(name string, remote bool) {
 				a.restoreStart = time.Now()
 				a.win.Invalidate()
 			})
-			info, data, err = a.svc.PeekRemote(ctx, name)
+			info, data, err = a.svc.PeekRemote(ctx, name, func(done, total int64) {
+				win.Update(func() {
+					a.restoreProg, a.restoreTotal = int(done), int(total)
+					a.win.Invalidate()
+				})
+			})
 		} else {
 			info, err = a.svc.PeekLocal(name)
 		}
@@ -1319,61 +1421,11 @@ func (a *app) alertsView(c *ui.Context) {
 			})
 	}
 	if a.askRestore {
-		name, fromRemote, info := a.restoreTarget, a.restoreRemote, a.restoreInfo
-		source := "本地"
-		if fromRemote {
-			source = "云端"
+		a.restoreConfirmView(c)
+		// 点背景或 Esc 关闭时也要释放缓存数据，避免下一次恢复误用旧快照。
+		if !a.askRestore {
+			a.pendingData = nil
 		}
-		// 参照 ccs 的恢复确认框：显示上传设备、备份时间、包含内容。
-		device := "—"
-		if info != nil && info.Device != "" {
-			device = info.Device
-		}
-		created := "—"
-		if info != nil && info.CreatedAt != "" {
-			created = formatCreatedAt(info.CreatedAt)
-		}
-		files := 0
-		if info != nil {
-			files = info.Files
-		}
-		scope := "全部备份内容"
-		if info != nil && len(info.Selection) > 0 {
-			scope = fmt.Sprintf("%d 类备份内容", len(info.Selection))
-		}
-		switch ui.AlertDialog(c, &a.askRestore, "从"+source+"恢复",
-			fmt.Sprintf("上传设备：%s\n备份时间：%s\n包含内容：%s（%d 个文件）\n\n恢复将覆盖 skills 并补入缺失文件，同名配置文件保持不变。",
-				device, created, scope, files),
-			"取消", "确认恢复") {
-		case 1:
-			// 立即捕获快照数据：pendingData 在弹框收尾时会被清空，闭包异步执行不能引用。
-			data := a.pendingData
-			a.runRestore(func(ctx context.Context, onProgress func(int, int)) (string, error) {
-				var res *appservice.RestoreResult
-				var err error
-				if fromRemote && data != nil {
-					res, err = a.svc.RestoreFromData(ctx, data, onProgress)
-				} else {
-					res, err = a.svc.RestoreLocal(ctx, name, onProgress)
-				}
-				if res == nil {
-					return "", err
-				}
-				msg := fmt.Sprintf("写入 %d，覆盖 %d，跳过 %d，失败 %d",
-					res.Written, res.Overwritten, res.Skipped, res.Failed)
-				if res.SkillsBackup != "" {
-					msg += "；skills 已先备份到 " + res.SkillsBackup
-				}
-				if errors.Is(err, restore.ErrCancelled) {
-					return msg, err
-				}
-				if err != nil {
-					return "", err
-				}
-				return "恢复完成：" + msg, nil
-			})
-		}
-		a.pendingData = nil
 	}
 	if a.askUpdate {
 		title := "更新软件"
@@ -1388,6 +1440,9 @@ func (a *app) alertsView(c *ui.Context) {
 		}
 	}
 	// 取消确认框会盖住进度框；同时渲染两个 Modal 会叠加两层遮罩，只显示确认框。
+	if a.backingUp {
+		a.backupProgressView(c)
+	}
 	if a.restoring && !a.askCancelRestore {
 		a.restoreProgressView(c)
 	}
@@ -1416,6 +1471,8 @@ func (a *app) alertsView(c *ui.Context) {
 				a.password = ""
 				a.selection = allSelectedFromCfg(cfg, a.sources)
 				a.remoteSnapshots = nil
+				a.remoteErr = ""
+				a.remoteKey = remoteIdentity(cfg)
 				a.toast("配置已清除。")
 				a.router.Push("/overview")
 				a.win.Invalidate()
@@ -1438,7 +1495,7 @@ func (a *app) autoBackupLoop() {
 		if lastBackupAge(cfg.LastBackup) < interval {
 			continue
 		}
-		msg, err := a.doBackup()
+		msg, err := a.doBackup(context.Background())
 		a.win.Update(func() {
 			if err != nil {
 				a.showDialog("自动备份失败", err.Error())
@@ -1460,9 +1517,8 @@ func lastBackupAge(s string) time.Duration {
 }
 
 // doBackup 执行一次备份并返回摘要。供手动上传与自动备份共用。
-func (a *app) doBackup() (string, error) {
-	a.applyPasswordToCfg()
-	res, err := a.svc.Backup()
+func (a *app) doBackup(ctx context.Context) (string, error) {
+	res, err := a.svc.BackupContext(ctx, nil, nil, nil)
 	if err != nil {
 		return "", err
 	}
@@ -1492,12 +1548,9 @@ func (a *app) runSnapshotOp(op func() (string, error)) {
 	}()
 }
 
-// refreshRemoteAuto 在 WebDAV 配置完整且当前空闲时，后台刷新一次云端列表。
-// 失败静默，只在快照页内联提示。
+// refreshRemoteAuto 在 WebDAV 配置完整时后台刷新一次云端列表。
+// 失败静默，只在快照页内联提示；不占用全局 busy。
 func (a *app) refreshRemoteAuto() {
-	if a.busy {
-		return
-	}
 	cfg := *a.cfg
 	if a.password != "" {
 		cfg.Remote.Password = a.password
@@ -1567,14 +1620,94 @@ func (a *app) cancelRestore() {
 	a.win.Invalidate()
 }
 
+// backupStatusText 是备份进度弹框里的状态行。
+func (a *app) backupStatusText() string {
+	if a.backupCancelling {
+		return "已请求取消…"
+	}
+	if a.backupStage != "upload" {
+		return "正在收集配置并打包…"
+	}
+	if a.backupTotal > 0 {
+		return fmt.Sprintf("正在上传快照 %s / %s（%d%%）",
+			formatBytes(a.backupProg), formatBytes(a.backupTotal), a.backupProg*100/a.backupTotal)
+	}
+	if a.backupProg > 0 {
+		return "正在上传快照，已发送 " + formatBytes(a.backupProg)
+	}
+	return "正在连接网盘，准备上传…"
+}
+
+// backupShortStatus 是侧边栏里的备份状态，关掉弹框后仍能看到进度。
+func (a *app) backupShortStatus() string {
+	if a.backupCancelling {
+		return "正在取消备份…"
+	}
+	if a.backupStage != "upload" {
+		return "正在打包快照…"
+	}
+	if a.backupTotal > 0 {
+		return fmt.Sprintf("上传中 %d%%", a.backupProg*100/a.backupTotal)
+	}
+	return "正在上传快照…"
+}
+
+// backupProgressView 渲染备份进度弹框：阶段 + 上传百分比 + 已用时间。
+// 关闭图标只收起弹窗，备份继续；取消按钮才真正停止上传。
+func (a *app) backupProgressView(c *ui.Context) {
+	t := c.Theme()
+	compactModal(c, &a.backupDlgOpen, func() {
+		ui.Column(c).MinWidth(400).Gap(10).Children(func() {
+			ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "正在备份").Bold().FontSize(15).Grow(1)
+				closeButton(c, "关闭进度窗口", "关闭窗口，备份会在后台继续", func() {
+					a.backupDlgOpen = false
+				})
+			})
+			var value float64 = -1
+			if a.backupTotal > 0 {
+				value = float64(a.backupProg) / float64(a.backupTotal)
+				if value > 1 {
+					value = 1
+				}
+			}
+			ui.Progress(c, value)
+			ui.Text(c, a.backupStatusText()).TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf("已用时 %.0f 秒", time.Since(a.backupStart).Seconds())).TextColor(t.TextMuted)
+			ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Padding(6, 0, 0, 0).Children(func() {
+				ui.Text(c, "取消会中止上传；本地快照可能已经生成，不影响已备份到云端的旧快照。").
+					FontSize(t.FontSize - 2).TextColor(t.TextMuted).Grow(1)
+				label := "取消备份"
+				if a.backupCancelling {
+					label = "正在取消…"
+				}
+				ui.Button(c, label).Disabled(a.backupCancelling || a.backupCancel == nil).
+					OnClick(func() {
+						a.backupCancelling = true
+						a.backupCancel()
+						a.win.Invalidate()
+					})
+			})
+		})
+	})
+}
+
 // restoreStatusText 是进度弹框里的状态行。
 func (a *app) restoreStatusText() string {
 	if a.restoreCancelling {
-		return "已请求取消，正在等待当前文件写完…"
+		return "已请求取消…"
 	}
 	switch {
 	case a.restoreStage == "download":
-		return "正在从云端下载快照…"
+		if a.restoreTotal > 0 {
+			return fmt.Sprintf("正在下载快照 %s / %s（%d%%）",
+				formatBytes(int64(a.restoreProg)), formatBytes(int64(a.restoreTotal)),
+				a.restoreProg*100/a.restoreTotal)
+		}
+		if a.restoreProg > 0 {
+			return "正在下载快照，已收到 " + formatBytes(int64(a.restoreProg))
+		}
+		return "正在连接云端，等待快照开始传输…"
 	case a.restoreTotal > 0:
 		return fmt.Sprintf("正在写回快照 %d / %d", a.restoreProg, a.restoreTotal)
 	default:
@@ -1589,6 +1722,9 @@ func (a *app) restoreShortStatus() string {
 	}
 	switch {
 	case a.restoreStage == "download":
+		if a.restoreTotal > 0 {
+			return fmt.Sprintf("下载中 %d%%", a.restoreProg*100/a.restoreTotal)
+		}
 		return "正在下载快照…"
 	case a.restoreTotal > 0:
 		return fmt.Sprintf("恢复中 %d/%d", a.restoreProg, a.restoreTotal)
@@ -1609,10 +1745,13 @@ func (a *app) restoreProgressView(c *ui.Context) {
 					a.restoreDlgOpen = false
 				})
 			})
-			// 下载阶段无逐字节进度（WebDAV GET 整包读取），显示流动条；写回阶段按条目比例填充。
+			// 下载阶段按已收字节填充，写回阶段按条目比例填充；未知总量时显示流动条。
 			var value float64 = -1
-			if a.restoreStage == "write" && a.restoreTotal > 0 {
+			if a.restoreTotal > 0 {
 				value = float64(a.restoreProg) / float64(a.restoreTotal)
+				if value > 1 {
+					value = 1
+				}
 			}
 			ui.Progress(c, value)
 			ui.Text(c, a.restoreStatusText()).TextColor(t.TextMuted)
@@ -1620,9 +1759,9 @@ func (a *app) restoreProgressView(c *ui.Context) {
 			ui.Text(c, fmt.Sprintf("已用时 %.0f 秒", elapsed.Seconds())).TextColor(t.TextMuted)
 			switch {
 			case a.restoreCancelling:
-				ui.Text(c, "到下一个条目就会停止，已写入的文件不会回滚，配置可能不完整。").TextColor(t.Danger)
-			case elapsed > restoreTimeout:
-				ui.Text(c, fmt.Sprintf("已超过 %.0f 秒仍未完成，网络或磁盘可能异常；恢复仍在继续，可以关闭窗口或取消。",
+				ui.Text(c, "将在当前条目写完后停止；已写入的文件不会回滚，配置可能不完整。").TextColor(t.Danger)
+			case a.restoreStage == "write" && elapsed > restoreTimeout:
+				ui.Text(c, fmt.Sprintf("已超过 %.0f 秒仍未完成，磁盘可能异常；恢复仍在继续，可以关闭窗口或取消。",
 					restoreTimeout.Seconds())).TextColor(t.Danger)
 			}
 			ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Padding(6, 0, 0, 0).Children(func() {
@@ -1844,6 +1983,96 @@ func (a *app) cancelUpdate() {
 	a.win.Invalidate()
 }
 
+// restoreConfirmView 是恢复确认框：展示快照来源信息与实际恢复规则。
+// 规则必须与 restore.applyEntry / ccswitch.Import 的真实行为一致，
+// 不能笼统写成“覆盖 skills”，否则用户会误以为其他同名文件也会被改写。
+func (a *app) restoreConfirmView(c *ui.Context) {
+	t := c.Theme()
+	name, fromRemote, info := a.restoreTarget, a.restoreRemote, a.restoreInfo
+	source := "本地"
+	if fromRemote {
+		source = "云端"
+	}
+	device := "—"
+	if info != nil && info.Device != "" {
+		device = info.Device
+	}
+	created := "—"
+	if info != nil && info.CreatedAt != "" {
+		created = formatCreatedAt(info.CreatedAt)
+	}
+	files := 0
+	if info != nil {
+		files = info.Files
+	}
+	scope := "全部备份内容"
+	if info != nil && len(info.Selection) > 0 {
+		scope = fmt.Sprintf("%d 类备份内容", len(info.Selection))
+	}
+
+	compactModal(c, &a.askRestore, func() {
+		ui.Column(c).Width(460).Gap(8).Children(func() {
+			ui.Text(c, "从"+source+"恢复").Bold().FontSize(15)
+			ui.Text(c, fmt.Sprintf("上传设备：%s　备份时间：%s", device, created)).TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf("包含内容：%s（%d 个文件）", scope, files)).TextColor(t.TextMuted)
+			ui.Divider(c)
+			ui.Text(c, "恢复规则").Bold()
+			restoreRule(c, "技能（agents/skills）", "内容不同也覆盖；覆盖前先整体备份原目录")
+			restoreRule(c, "其他配置文件", "只补入缺失的文件；同名且已存在的一律不动")
+			restoreRule(c, "CC Switch 配置表", "按主键合并写回数据库，不删除其他数据")
+			ui.Row(c).Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
+				if ui.Button(c, "取消").Clicked() {
+					a.askRestore = false
+					a.pendingData = nil
+				}
+				if ui.PrimaryButton(c, "确认恢复").Clicked() {
+					a.askRestore = false
+					// 立即捕获快照数据：pendingData 收尾时会被清空，异步闭包不能引用。
+					data := a.pendingData
+					a.startRestoreConfirmed(name, fromRemote, data)
+				}
+			})
+		})
+	})
+}
+
+// restoreRule 是恢复确认框里的一条规则：左侧对象，右侧实际行为。
+func restoreRule(c *ui.Context, subject, detail string) {
+	t := c.Theme()
+	ui.Row(c).Fill().Gap(10).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, subject).Width(150).Shrink(0)
+		ui.Text(c, detail).Grow(1).TextColor(t.TextMuted)
+	})
+}
+
+// startRestoreConfirmed 按确认框的选择执行恢复，并在完成后展示结果。
+func (a *app) startRestoreConfirmed(name string, fromRemote bool, data []byte) {
+	a.runRestore(func(ctx context.Context, onProgress func(int, int)) (string, error) {
+		var res *appservice.RestoreResult
+		var err error
+		if fromRemote && data != nil {
+			res, err = a.svc.RestoreFromData(ctx, data, onProgress)
+		} else {
+			res, err = a.svc.RestoreLocal(ctx, name, onProgress)
+		}
+		if res == nil {
+			return "", err
+		}
+		msg := fmt.Sprintf("新增 %d 个，覆盖 %d 个（技能），跳过 %d 个，失败 %d 个",
+			res.Written, res.Overwritten, res.Skipped, res.Failed)
+		if res.SkillsBackup != "" {
+			msg += "；skills 已先备份到 " + res.SkillsBackup
+		}
+		if errors.Is(err, restore.ErrCancelled) {
+			return msg, err
+		}
+		if err != nil {
+			return "", err
+		}
+		return "恢复完成：" + msg, nil
+	})
+}
+
 // updateProgressValue 返回进度条的值：下载阶段按已下载比例，其余阶段为不确定态 -1。
 func (a *app) updateProgressValue() float64 {
 	if a.updatePhase != "download" || a.updateTotal <= 0 {
@@ -2009,7 +2238,68 @@ func testRemoteConnection(cfg *config.Config) (string, bool) {
 }
 
 func (a *app) runBackup() {
-	a.runSnapshotOp(a.doBackup)
+	if a.busy {
+		return
+	}
+	a.startBackup()
+}
+
+// startBackup 在后台执行备份，进度弹框显示“打包 / 上传”阶段与上传百分比。
+// 弹框可收起（任务继续），取消按钮通过 ctx 中止上传。
+func (a *app) startBackup() {
+	// 在主线程取一份配置快照：表单里刚填但未保存的地址/密码也能直接用于本次备份。
+	cfg := *a.cfg
+	if a.password != "" {
+		cfg.Remote.Password = a.password
+	}
+	a.busy = true
+	ctx, cancel := context.WithCancel(context.Background())
+	a.backupCancel = cancel
+	a.backupCancelling = false
+	a.backingUp = true
+	a.backupDlgOpen = true
+	a.backupStage = "prepare"
+	a.backupProg, a.backupTotal = 0, 0
+	a.backupStart = time.Now()
+	win := a.win
+	go func() {
+		defer cancel()
+		res, err := a.svc.BackupContext(ctx, &cfg,
+			func(stage string) {
+				win.Update(func() {
+					a.backupStage = stage
+					a.backupProg, a.backupTotal = 0, 0
+					a.win.Invalidate()
+				})
+			},
+			func(done, total int64) {
+				win.Update(func() {
+					a.backupProg, a.backupTotal = done, total
+					a.win.Invalidate()
+				})
+			})
+		win.Update(func() {
+			a.busy = false
+			a.backingUp = false
+			a.backupDlgOpen = false
+			a.backupCancel = nil
+			a.backupCancelling = false
+			switch {
+			case errors.Is(err, context.Canceled):
+				a.toast("已取消备份。")
+			case err != nil:
+				a.showDialog("备份失败", err.Error())
+			case res != nil:
+				a.toast(fmt.Sprintf("%s（%d 个文件，%s），已上传云端", res.Filename, res.Files, res.Size))
+			}
+			a.afterBackupReload()
+			if err == nil {
+				// 备份用的可能是表单里刚改的目标：同步归属并刷新云端列表。
+				a.applyRemoteTarget()
+				a.refreshRemoteAuto()
+			}
+		})
+	}()
 }
 
 // saveConfig 把表单写入配置文件。写文件很快，直接在主线程完成。
@@ -2020,8 +2310,26 @@ func (a *app) saveConfig() {
 		a.win.Invalidate()
 		return
 	}
+	// 换了 WebDAV 目标：丢弃上一台服务器的云端列表，并按新地址重新拉取。
+	a.applyRemoteTarget()
 	a.toast("配置已保存。")
 	a.win.Invalidate()
+}
+
+// applyRemoteTarget 在 WebDAV 目标（地址/账号/根目录）变化时，丢弃上一台服务器的
+// 云端列表并在配置完整时重新拉取。返回是否发生了切换。
+func (a *app) applyRemoteTarget() bool {
+	key := remoteIdentity(a.cfg)
+	if key == a.remoteKey {
+		return false
+	}
+	a.remoteKey = key
+	a.remoteSnapshots = nil
+	a.remoteErr = ""
+	if appservice.ValidateRemote(a.cfg) == nil {
+		a.fetchRemoteQuiet()
+	}
+	return true
 }
 
 // applyPasswordToCfg 把表单里输入的密码落进 cfg（留空表示沿用已保存密码）。

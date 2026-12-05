@@ -3,6 +3,7 @@ package backup
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // 本包把白名单组织为"来源（Source）→ 子项（Part）"两级结构：
@@ -221,7 +222,20 @@ func partFound(home, part string) bool {
 		if r.part != part {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(home, filepath.FromSlash(r.src))); err == nil {
+		dir := filepath.Join(home, filepath.FromSlash(r.src))
+		if r.prefix != "" {
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				if !e.IsDir() && strings.HasPrefix(e.Name(), r.prefix) {
+					return true
+				}
+			}
+			continue
+		}
+		if _, err := os.Lstat(dir); err == nil {
 			return true
 		}
 	}
