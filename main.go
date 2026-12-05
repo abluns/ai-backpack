@@ -45,8 +45,8 @@ var autoHoursOptions = []string{"1 小时", "3 小时", "6 小时", "12 小时",
 // keepSnapshotOptions 云端快照保留份数下拉选项，0 表示不限制，上限 5。
 var keepSnapshotOptions = []string{"不限", "1 份", "2 份", "3 份", "4 份", "5 份"}
 
-// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.1 覆盖。
-var appVersion = "0.2.1"
+// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.2 覆盖。
+var appVersion = "0.2.2"
 
 const (
 	developerName = "abluns"
@@ -1390,6 +1390,10 @@ func (a *app) beginRestore(name string, remote bool) {
 			a.pendingData = data
 			a.restoreTarget = name
 			a.restoreRemote = remote
+			// 云端快照已缓存到本地，刷新本地列表让该行立刻显示为「本地+云端」。
+			if remote {
+				a.refreshLocal()
+			}
 			a.askRestore = true
 			a.win.Invalidate()
 		})
@@ -2015,6 +2019,17 @@ func (a *app) restoreConfirmView(c *ui.Context) {
 			ui.Text(c, "从"+source+"恢复").Bold().FontSize(15)
 			ui.Text(c, fmt.Sprintf("上传设备：%s　备份时间：%s", device, created)).TextColor(t.TextMuted)
 			ui.Text(c, fmt.Sprintf("包含内容：%s（%d 个文件）", scope, files)).TextColor(t.TextMuted)
+			switch {
+			case info != nil && info.LocalCached:
+				ui.Text(c, "本地已存有该快照，本次直接使用本地副本，不会再从云端下载。").
+					FontSize(t.FontSize - 2).TextColor(t.Accent)
+			case info != nil && info.LocalSaveErr != "":
+				ui.Text(c, "已下载，但保存本地副本失败："+info.LocalSaveErr).
+					FontSize(t.FontSize - 2).TextColor(t.Danger)
+			case fromRemote:
+				ui.Text(c, "下载完成，已在本地保存一份副本。").
+					FontSize(t.FontSize - 2).TextColor(t.Accent)
+			}
 			ui.Divider(c)
 			ui.Text(c, "恢复规则").Bold()
 			restoreRule(c, "技能（agents/skills）", "内容不同也覆盖；覆盖前先整体备份原目录")

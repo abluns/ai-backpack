@@ -135,6 +135,23 @@ func BuildSelected(home, key string, selection map[string]bool, extras []ExtraFi
 	}, nil
 }
 
+// SaveBytes 把快照字节原子写入指定路径（先写临时文件再重命名），
+// 供恢复时把云端快照缓存到本地，本地与云端各留一份。
+func SaveBytes(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 // SaveLocal 把快照写入本地快照目录，返回完整路径。
 func SaveLocal(snap *Snapshot) (string, error) {
 	dir, err := localSnapshotsDir()

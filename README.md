@@ -5,7 +5,7 @@ AI 各种 IDE 设置备份工具，基于 Go 1.27 和 MyGo 开发。
 ## 构建
 
 ```powershell
-python build.py 0.2.1
+python build.py 0.2.2
 ```
 
 也可以设置环境变量 `AI_CONFIG_VERSION` 指定版本号。构建输出在 `bin/`：

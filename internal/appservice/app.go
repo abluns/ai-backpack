@@ -293,6 +293,11 @@ type SnapshotInfo struct {
 	CreatedAt string   `json:"createdAt"`
 	Files     int      `json:"files"`
 	Selection []string `json:"selection"`
+
+	// LocalCached 表示本次恢复前本地已有该快照，直接用了本地副本、没有重新下载。
+	LocalCached bool `json:"localCached,omitempty"`
+	// LocalSaveErr 非空表示下载成功但写入本地副本失败；恢复仍可继续。
+	LocalSaveErr string `json:"localSaveErr,omitempty"`
 }
 
 // peekData 解密并解析快照摘要。
@@ -330,13 +335,35 @@ func (a *App) PeekLocal(name string) (*SnapshotInfo, error) {
 	return peekData(data, cfg.EncryptionKey)
 }
 
-// PeekRemote 下载远端快照并返回摘要；原始数据一并返回，供确认后恢复复用，避免二次下载。
+// PeekRemote 读取远端快照的摘要与原始数据，供确认后恢复复用，避免二次下载。
+// 策略：
+//   - 本地已有同名且能正常解析的副本时，直接用本地副本，不再下载（慢速网盘下很关键）；
+//   - 否则从云端下载，校验通过后写一份到本地快照目录，之后列表显示为「本地+云端」，
+//     下一次恢复也不会重复下载。
+//
 // ctx 取消时中止下载；onDownload 回调 (已收字节, 总字节)，总字节未知时为 -1，可为 nil。
 func (a *App) PeekRemote(ctx context.Context, name string, onDownload func(done, total int64)) (*SnapshotInfo, []byte, error) {
 	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		return nil, nil, err
 	}
+	var localPath string
+	if dir, dirErr := config.SnapshotsDir(); dirErr == nil {
+		localPath = filepath.Join(dir, name)
+	}
+
+	// 本地副本优先：能解析就说明内容是完整的，直接复用。
+	if localPath != "" {
+		if data, readErr := os.ReadFile(localPath); readErr == nil {
+			if info, peekErr := peekData(data, cfg.EncryptionKey); peekErr == nil {
+				info.LocalCached = true
+				return info, data, nil
+			}
+			// 本地副本损坏，删掉后重新下载。
+			_ = os.Remove(localPath)
+		}
+	}
+
 	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
 	remoteDir := cfg.Remote.RootDir
 	if remoteDir == "" {
@@ -349,6 +376,13 @@ func (a *App) PeekRemote(ctx context.Context, name string, onDownload func(done,
 	info, err := peekData(data, cfg.EncryptionKey)
 	if err != nil {
 		return nil, nil, err
+	}
+
+	// 校验通过才落盘：本地也存一份，列表合并后会显示为「本地+云端」。
+	if localPath != "" {
+		if saveErr := backup.SaveBytes(localPath, data); saveErr != nil {
+			info.LocalSaveErr = saveErr.Error()
+		}
 	}
 	return info, data, nil
 }
