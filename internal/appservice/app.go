@@ -1,0 +1,465 @@
+package appservice
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/abluns/ai-config-backup/internal/backup"
+	"github.com/abluns/ai-config-backup/internal/ccswitch"
+	"github.com/abluns/ai-config-backup/internal/config"
+	"github.com/abluns/ai-config-backup/internal/restore"
+	"github.com/abluns/ai-config-backup/internal/webdav"
+)
+
+// App 是暴露给界面的服务。
+type App struct{}
+
+// NewApp 创建服务实例。
+func NewApp() *App { return &App{} }
+
+// GetConfig 读取当前配置。
+func (a *App) GetConfig() (*config.Config, error) {
+	return config.LoadOrCreate()
+}
+
+// SourceSelectionInfo 是界面渲染备份内容多选框所需的数据。
+type SourceSelectionInfo struct {
+	ID    string              `json:"id"`
+	Title string              `json:"title"`
+	Desc  string              `json:"desc"`
+	Found bool                `json:"found"`
+	Parts []PartSelectionInfo `json:"parts"`
+}
+
+// PartSelectionInfo 是来源下的一个可勾选子项。
+type PartSelectionInfo struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Found   bool   `json:"found"`
+	Checked bool   `json:"checked"`
+}
+
+// DiscoverSources 检测本机可备份的来源与子项，并结合当前配置的选中状态返回。
+func (a *App) DiscoverSources() ([]SourceSelectionInfo, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return nil, err
+	}
+	infos := backup.DiscoverSources(home)
+	out := make([]SourceSelectionInfo, 0, len(infos))
+	for _, s := range infos {
+		si := SourceSelectionInfo{ID: s.ID, Title: s.Title, Desc: s.Desc, Found: s.Found, Parts: []PartSelectionInfo{}}
+		for _, p := range s.Parts {
+			si.Parts = append(si.Parts, PartSelectionInfo{
+				ID: p.ID, Title: p.Title, Found: p.Found,
+				Checked: backup.Selected(cfg.Sources, p.ID),
+			})
+		}
+		out = append(out, si)
+	}
+	return out, nil
+}
+
+// SaveConfig 保存配置。
+func (a *App) SaveConfig(cfg *config.Config) error {
+	if cfg.Theme == "" {
+		cfg.Theme = "light"
+	}
+	return config.Save(cfg)
+}
+
+// ClearConfig 清除配置。
+func (a *App) ClearConfig() error {
+	return config.Clear()
+}
+
+// TestConnection 测试 WebDAV 连接。
+func (a *App) TestConnection() error {
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return err
+	}
+	if err := ValidateRemote(cfg); err != nil {
+		return err
+	}
+	return webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg)).TestConnection()
+}
+
+// BackupResult 是备份操作的返回结果。
+type BackupResult struct {
+	Filename string `json:"filename"`
+	Files    int    `json:"files"`
+	Size     string `json:"size"`
+	Local    string `json:"local"`
+}
+
+// ValidateRemote 校验 WebDAV 配置是否完整。
+func ValidateRemote(cfg *config.Config) error {
+	var missing []string
+	if strings.TrimSpace(cfg.Remote.URL) == "" {
+		missing = append(missing, "服务器地址")
+	}
+	if strings.TrimSpace(cfg.Remote.Username) == "" {
+		missing = append(missing, "账户")
+	}
+	if strings.TrimSpace(config.EffectivePassword(cfg)) == "" {
+		missing = append(missing, "密码")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("WebDAV 配置不完整，缺少：%s", strings.Join(missing, "、"))
+	}
+	return nil
+}
+
+// Backup 打包本机配置并上传。上传前先校验并测试 WebDAV，通过后才产生本地备份。
+func (a *App) Backup() (*BackupResult, error) {
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateRemote(cfg); err != nil {
+		return nil, err
+	}
+	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
+	if err := client.TestConnection(); err != nil {
+		return nil, fmt.Errorf("WebDAV 连接失败，请检查地址、账号和密码：%w", err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+
+	var extras []backup.ExtraFile
+	dbPath := filepath.Join(home, ".cc-switch", "cc-switch.db")
+	if _, err := os.Stat(dbPath); err == nil {
+		data, err := ccswitch.Export(dbPath)
+		if err != nil {
+			return nil, fmt.Errorf("导出 CC Switch 配置: %w", err)
+		}
+		extras = append(extras, backup.ExtraFile{Snap: "cc-switch/config-tables.json", Data: data})
+	}
+
+	snap, err := backup.BuildSelected(home, cfg.EncryptionKey, cfg.Sources, extras)
+	if err != nil {
+		return nil, err
+	}
+	local, err := backup.SaveLocal(snap)
+	if err != nil {
+		return nil, err
+	}
+
+	remoteDir := cfg.Remote.RootDir
+	if remoteDir == "" {
+		remoteDir = "ai-config-backup"
+	}
+	if err := client.MkdirAll(remoteDir); err != nil {
+		return nil, fmt.Errorf("创建远端目录: %w", err)
+	}
+	if err := client.Upload(remoteDir+"/"+snap.Filename, snap.Data); err != nil {
+		return nil, fmt.Errorf("上传快照: %w", err)
+	}
+
+	cfg.LastBackup = time.Now().Format("2006-01-02 15:04:05")
+	if err := config.Save(cfg); err != nil {
+		return nil, err
+	}
+
+	return &BackupResult{
+		Filename: snap.Filename,
+		Files:    snap.Files,
+		Size:     formatSize(int64(len(snap.Data))),
+		Local:    local,
+	}, nil
+}
+
+// RemoteSnapshot 是远端快照列表项。
+type RemoteSnapshot struct {
+	Name         string `json:"name"`
+	Size         string `json:"size"`
+	LastModified string `json:"lastModified"`
+}
+
+// ListRemoteSnapshots 列出远端快照。
+func (a *App) ListRemoteSnapshots() ([]RemoteSnapshot, error) {
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Remote.URL == "" {
+		return nil, fmt.Errorf("请先填写 WebDAV 服务器地址")
+	}
+	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
+	remoteDir := cfg.Remote.RootDir
+	if remoteDir == "" {
+		remoteDir = "ai-config-backup"
+	}
+	files, err := client.List(remoteDir)
+	if err != nil {
+		return nil, err
+	}
+	var out []RemoteSnapshot
+	for _, f := range files {
+		if !strings.HasPrefix(f.Name, "ai-config-") {
+			continue
+		}
+		out = append(out, RemoteSnapshot{Name: f.Name, Size: formatSize(f.Size), LastModified: f.LastModified})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
+	return out, nil
+}
+
+// RestoreResult 是恢复操作的返回结果。
+type RestoreResult struct {
+	Written      int      `json:"written"`
+	Overwritten  int      `json:"overwritten"`
+	Skipped      int      `json:"skipped"`
+	Failed       int      `json:"failed"`
+	Errors       []string `json:"errors"`
+	SkillsBackup string   `json:"skillsBackup"`
+}
+
+// SnapshotInfo 是恢复确认界面显示的快照摘要（来自快照内的 manifest）。
+type SnapshotInfo struct {
+	Device    string   `json:"device"`
+	CreatedAt string   `json:"createdAt"`
+	Files     int      `json:"files"`
+	Selection []string `json:"selection"`
+}
+
+// peekData 解密并解析快照摘要。
+func peekData(data []byte, key string) (*SnapshotInfo, error) {
+	plain, err := restore.OpenSnapshot(data, key)
+	if err != nil {
+		return nil, err
+	}
+	pi, err := backup.PeekInfo(plain)
+	if err != nil {
+		return nil, err
+	}
+	return &SnapshotInfo{
+		Device:    pi.Device,
+		CreatedAt: pi.CreatedAt,
+		Files:     pi.Files,
+		Selection: pi.Selection,
+	}, nil
+}
+
+// PeekLocal 读取本地快照的摘要，不解包文件。
+func (a *App) PeekLocal(name string) (*SnapshotInfo, error) {
+	dir, err := config.SnapshotsDir()
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return nil, err
+	}
+	return peekData(data, cfg.EncryptionKey)
+}
+
+// PeekRemote 下载远端快照并返回摘要；原始数据一并返回，供确认后恢复复用，避免二次下载。
+func (a *App) PeekRemote(name string) (*SnapshotInfo, []byte, error) {
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return nil, nil, err
+	}
+	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
+	remoteDir := cfg.Remote.RootDir
+	if remoteDir == "" {
+		remoteDir = "ai-config-backup"
+	}
+	data, err := client.Download(remoteDir + "/" + name)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := peekData(data, cfg.EncryptionKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	return info, data, nil
+}
+
+// RestoreFromData 从 PeekRemote 返回的快照数据执行恢复。
+// onProgress 在每处理完一个条目后回调 (done, total)，可为 nil。
+func (a *App) RestoreFromData(data []byte, onProgress func(done, total int)) (*RestoreResult, error) {
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return nil, err
+	}
+	return a.applySnapshot(data, cfg.EncryptionKey, onProgress)
+}
+
+// RestoreFromRemote 从远端下载指定快照并恢复。
+func (a *App) RestoreFromRemote(name string, onProgress func(done, total int)) (*RestoreResult, error) {
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return nil, err
+	}
+	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
+	remoteDir := cfg.Remote.RootDir
+	if remoteDir == "" {
+		remoteDir = "ai-config-backup"
+	}
+	data, err := client.Download(remoteDir + "/" + name)
+	if err != nil {
+		return nil, err
+	}
+	return a.applySnapshot(data, cfg.EncryptionKey, onProgress)
+}
+
+// RestoreLocal 从本地快照恢复。
+func (a *App) RestoreLocal(name string, onProgress func(done, total int)) (*RestoreResult, error) {
+	dir, err := config.SnapshotsDir()
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return nil, err
+	}
+	return a.applySnapshot(data, cfg.EncryptionKey, onProgress)
+}
+
+func (a *App) applySnapshot(data []byte, key string, onProgress func(done, total int)) (*RestoreResult, error) {
+	plain, err := restore.OpenSnapshot(data, key)
+	if err != nil {
+		return nil, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	r, err := restore.Restore(plain, home, onProgress)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.LoadOrCreate()
+	if err == nil {
+		cfg.LastRestore = time.Now().Format("2006-01-02 15:04:05")
+		_ = config.Save(cfg)
+	}
+	return &RestoreResult{
+		Written: r.Written, Overwritten: r.Overwritten,
+		Skipped: r.Skipped, Failed: r.Failed, Errors: r.Errors,
+		SkillsBackup: r.SkillsBackup,
+	}, nil
+}
+
+// ListLocalSnapshots 列出本地快照文件名。
+func (a *App) ListLocalSnapshots() ([]string, error) {
+	dir, err := config.SnapshotsDir()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), "ai-config-") {
+			out = append(out, e.Name())
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(out)))
+	return out, nil
+}
+
+// DeleteResult 是删除操作的返回结果。Local/Remote 取值：deleted / absent / skipped / failed。
+type DeleteResult struct {
+	Name   string   `json:"name"`
+	Local  string   `json:"local"`
+	Remote string   `json:"remote"`
+	Errors []string `json:"errors"`
+}
+
+// ValidSnapshotName 校验快照文件名，只允许本工具产出的固定格式，挡住路径穿越。
+func ValidSnapshotName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if filepath.Base(name) != name {
+		return false
+	}
+	if !strings.HasPrefix(name, "ai-config-") {
+		return false
+	}
+	return strings.HasSuffix(name, ".zip") || strings.HasSuffix(name, ".zip.enc")
+}
+
+// DeleteSnapshot 删除指定快照。无论从本地还是云端列表触发，都同时删除两侧的同名文件，
+// 避免一侧残留形成孤儿。单侧失败不影响另一侧，结果逐侧报告，可重试。
+func (a *App) DeleteSnapshot(name string) (*DeleteResult, error) {
+	if !ValidSnapshotName(name) {
+		return nil, fmt.Errorf("非法的快照文件名: %q", name)
+	}
+	result := &DeleteResult{Name: name, Local: "absent", Remote: "skipped", Errors: []string{}}
+
+	dir, err := config.SnapshotsDir()
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, name)
+	if _, err := os.Stat(path); err == nil {
+		if err := os.Remove(path); err != nil {
+			result.Local = "failed"
+			result.Errors = append(result.Errors, "本地删除失败: "+err.Error())
+		} else {
+			result.Local = "deleted"
+		}
+	} else if !os.IsNotExist(err) {
+		result.Local = "failed"
+		result.Errors = append(result.Errors, "本地检查失败: "+err.Error())
+	}
+
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Remote.URL == "" {
+		return result, nil
+	}
+	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
+	remoteDir := cfg.Remote.RootDir
+	if remoteDir == "" {
+		remoteDir = "ai-config-backup"
+	}
+	if err := client.Delete(remoteDir + "/" + name); err != nil {
+		result.Remote = "failed"
+		result.Errors = append(result.Errors, "云端删除失败: "+err.Error())
+	} else {
+		result.Remote = "deleted"
+	}
+	return result, nil
+}
+
+func formatSize(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	v := float64(n)
+	for _, u := range []string{"KB", "MB", "GB"} {
+		v /= unit
+		if v < unit {
+			return fmt.Sprintf("%.2f %s", v, u)
+		}
+	}
+	return fmt.Sprintf("%.2f TB", v/unit)
+}

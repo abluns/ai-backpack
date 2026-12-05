@@ -1,0 +1,195 @@
+// Package restore 负责把快照按文件级合并规则写回本机。
+package restore
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/abluns/ai-config-backup/internal/backup"
+	"github.com/abluns/ai-config-backup/internal/ccswitch"
+	"github.com/abluns/ai-config-backup/internal/config"
+	"github.com/abluns/ai-config-backup/internal/crypto"
+)
+
+// Result 是恢复结果摘要。
+type Result struct {
+	Written      int
+	Overwritten  int
+	Skipped      int
+	Failed       int
+	Errors       []string
+	SkillsBackup string
+}
+
+// OpenSnapshot 读取快照字节：自动识别加密并解密，返回 zip 内容。
+func OpenSnapshot(data []byte, key string) ([]byte, error) {
+	if crypto.IsEncrypted(data) {
+		if key == "" {
+			return nil, fmt.Errorf("快照已加密，请输入加密密钥")
+		}
+		plain, err := crypto.Decrypt(data, key)
+		if err != nil {
+			return nil, err
+		}
+		return plain, nil
+	}
+	return data, nil
+}
+
+// Restore 把 zip 内容按清单写回 home 目录。
+// onProgress 在每处理完一个条目后回调 (done, total)，可为 nil。
+func Restore(zipData []byte, home string, onProgress func(done, total int)) (*Result, error) {
+	reader, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
+	if err != nil {
+		return nil, err
+	}
+
+	manifestData, err := readEntry(reader, "manifest.json")
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := backup.DecodeManifest(manifestData)
+	if err != nil {
+		return nil, err
+	}
+
+	result := &Result{}
+
+	// 安全网：快照含 skills 且本机已有 skills 目录时，覆盖前先整体备份原目录。
+	// 备份失败则中止整个恢复，绝不覆盖本机数据。
+	skillsDir := filepath.Join(home, ".agents", "skills")
+	_, statErr := os.Stat(skillsDir)
+	if statErr == nil {
+		hasSkills := false
+		for _, e := range manifest.Entries {
+			if isSkillPath(e.Path) {
+				hasSkills = true
+				break
+			}
+		}
+		if hasSkills {
+			backupPath, err := BackupSkillsDir(home)
+			if err != nil {
+				return nil, fmt.Errorf("备份现有 skills 失败，已中止恢复: %w", err)
+			}
+			result.SkillsBackup = backupPath
+		}
+	}
+
+	// 待恢复条目不含 manifest.json 本身，进度分母与实际一致。
+	entries := make([]backup.Entry, 0, len(manifest.Entries))
+	for _, e := range manifest.Entries {
+		if e.Path != "manifest.json" {
+			entries = append(entries, e)
+		}
+	}
+	for i, entry := range entries {
+		if err := applyEntry(reader, entry, home, result); err != nil {
+			result.Failed++
+			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", entry.Path, err))
+		}
+		if onProgress != nil {
+			onProgress(i+1, len(entries))
+		}
+	}
+
+	// CC Switch 配置表写回。
+	if data, err := readEntry(reader, "cc-switch/config-tables.json"); err == nil {
+		dbPath := filepath.Join(home, ".cc-switch", "cc-switch.db")
+		if err := ccswitch.Import(dbPath, data); err != nil {
+			result.Failed++
+			result.Errors = append(result.Errors, fmt.Sprintf("cc-switch.db: %v", err))
+		}
+	}
+
+	return result, nil
+}
+
+func applyEntry(reader *zip.Reader, entry backup.Entry, home string, result *Result) error {
+	data, err := readEntry(reader, entry.Path)
+	if err != nil {
+		return err
+	}
+
+	// 校验内容完整性。
+	sum := sha256sum(data)
+	if !strings.EqualFold(sum, entry.SHA256) {
+		return fmt.Errorf("校验值不符")
+	}
+
+	target, ok := backup.LocalPath(home, entry.Path)
+	if !ok {
+		return fmt.Errorf("路径越界")
+	}
+
+	// skills 例外：内容不同则覆盖。
+	isSkill := strings.HasPrefix(entry.Path, "agents/skills/")
+	if existing, err := os.ReadFile(target); err == nil {
+		existingHash := sha256sum(existing)
+		if strings.EqualFold(existingHash, entry.SHA256) {
+			result.Skipped++
+			return nil
+		}
+		if !isSkill {
+			result.Skipped++
+			return nil
+		}
+		// 覆盖前写临时文件再重命名，避免半写入。
+		tmp := target + ".ai-backup-tmp"
+		if err := os.WriteFile(tmp, data, 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, target); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+		result.Overwritten++
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(target, data, 0o644); err != nil {
+		return err
+	}
+	result.Written++
+	return nil
+}
+
+func readEntry(reader *zip.Reader, name string) ([]byte, error) {
+	for _, f := range reader.File {
+		if f.Name != name {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, err
+		}
+		defer rc.Close()
+		buf := new(bytes.Buffer)
+		if _, err := buf.ReadFrom(rc); err != nil {
+			return nil, err
+		}
+		return buf.Bytes(), nil
+	}
+	return nil, fmt.Errorf("快照中缺少 %s", name)
+}
+
+func sha256sum(data []byte) string {
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:])
+}
+
+// SnapshotsDir 返回本地快照目录，供界面读取本地快照列表。
+func SnapshotsDir() (string, error) {
+	return config.SnapshotsDir()
+}
