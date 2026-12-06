@@ -22,7 +22,6 @@ import (
 	"github.com/abluns/ai-config-backup/internal/config"
 	"github.com/abluns/ai-config-backup/internal/restore"
 	"github.com/abluns/ai-config-backup/internal/update"
-	"github.com/abluns/ai-config-backup/internal/webdav"
 )
 
 // presets 服务商预设 → WebDAV 地址。选中即填充，仍可手工修改。
@@ -37,7 +36,7 @@ var presets = map[string]string{
 }
 
 // providers 服务商下拉的选项。
-var providers = []string{"自定义", "坚果云", "Koofr", "InfiniCLOUD", "pCloud（美国）", "pCloud（欧洲）", "自建 / 其他"}
+var providers = []string{"自定义", "坚果云", "Koofr", "InfiniCLOUD", "pCloud（美国）", "pCloud（欧洲）"}
 
 // autoHoursOptions 自动备份间隔下拉选项，与 parseHours 配套。
 var autoHoursOptions = []string{"1 小时", "3 小时", "6 小时", "12 小时", "24 小时", "72 小时"}
@@ -45,8 +44,8 @@ var autoHoursOptions = []string{"1 小时", "3 小时", "6 小时", "12 小时",
 // keepSnapshotOptions 云端快照保留份数下拉选项，范围 1-5，默认 1 份。
 var keepSnapshotOptions = []string{"1 份", "2 份", "3 份", "4 份", "5 份"}
 
-// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.3 覆盖。
-var appVersion = "0.2.3"
+// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.4 覆盖。
+var appVersion = "0.2.4"
 
 const (
 	developerName = "abluns"
@@ -596,6 +595,8 @@ func providerHint(provider string) string {
 		return "地址形如 https://app.koofr.net/dav/Koofr；密码用「应用密码」（App password），不是登录密码。"
 	case "坚果云":
 		return "密码用「应用密码」，在坚果云网页版「安全选项」里生成。"
+	case "自定义":
+		return "自建 / NAS 的地址通常形如 https://192.168.1.10:5005/dav/，端口按设备实际设置填写。"
 	default:
 		return ""
 	}
@@ -630,6 +631,7 @@ func (a *app) formCard(c *ui.Context) {
 				ui.Text(c, hint).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 			}
 		})
+		ui.Checkbox(c, &a.cfg.Remote.InsecureTLS, "忽略 HTTPS 证书错误（自签名证书时开启）")
 		ui.Row(c).Fill().Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				ui.Text(c, "账户").TextColor(t.TextMuted)
@@ -2245,10 +2247,10 @@ func testRemoteConnection(cfg *config.Config) (string, bool) {
 	if err := appservice.ValidateRemote(cfg); err != nil {
 		return err.Error(), true
 	}
-	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
+	client := appservice.NewClient(cfg)
 	start := time.Now()
 	if err := client.TestConnection(); err != nil {
-		return "连接失败，请检查地址、账号和密码。", true
+		return "连接失败：" + err.Error(), true
 	}
 	return fmt.Sprintf("连接成功，响应 %d 毫秒。", time.Since(start).Milliseconds()), false
 }

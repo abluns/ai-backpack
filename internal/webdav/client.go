@@ -4,6 +4,7 @@ package webdav
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -17,10 +18,11 @@ import (
 
 // Client 是一个 WebDAV 客户端。
 type Client struct {
-	baseURL  string
-	username string
-	password string
-	http     *http.Client
+	baseURL   string
+	username  string
+	password  string
+	http      *http.Client
+	transport *http.Transport
 }
 
 // New 创建客户端。baseURL 为完整 WebDAV 地址，如 https://dav.example.com/dav/。
@@ -32,11 +34,21 @@ func New(baseURL, username, password string) *Client {
 	transport.TLSHandshakeTimeout = 20 * time.Second
 	transport.IdleConnTimeout = 90 * time.Second
 	return &Client{
-		baseURL:  strings.TrimRight(baseURL, "/") + "/",
-		username: username,
-		password: password,
-		http:     &http.Client{Transport: transport},
+		baseURL:   strings.TrimRight(baseURL, "/") + "/",
+		username:  username,
+		password:  password,
+		http:      &http.Client{Transport: transport},
+		transport: transport,
 	}
+}
+
+// SkipTLSVerify 关闭 HTTPS 证书校验，用于自签名证书的 NAS / 自建 WebDAV。
+// 调用后本客户端对后续所有请求不再校验证书链与主机名；默认连接始终严格校验。
+func (c *Client) SkipTLSVerify() {
+	if c.transport.TLSClientConfig == nil {
+		c.transport.TLSClientConfig = &tls.Config{}
+	}
+	c.transport.TLSClientConfig.InsecureSkipVerify = true
 }
 
 func (c *Client) do(method, rel string, body io.Reader, headers map[string]string) (*http.Response, error) {

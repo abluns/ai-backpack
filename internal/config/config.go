@@ -18,11 +18,12 @@ var ErrNotFound = errors.New("config file not found")
 
 // Remote 描述一份 WebDAV 远端连接配置。本工具只维护一份。
 type Remote struct {
-	Provider string `json:"provider"`
-	URL      string `json:"url"`
-	Username string `json:"username"`
-	Password string `json:"password"`
-	RootDir  string `json:"rootDir"`
+	Provider    string `json:"provider"`
+	URL         string `json:"url"`
+	Username    string `json:"username"`
+	Password    string `json:"password"`
+	RootDir     string `json:"rootDir"`
+	InsecureTLS bool   `json:"insecureTLS,omitempty"` // 跳过 HTTPS 证书校验，用于自签名证书的 NAS/自建 WebDAV
 }
 
 // Config 是持久化的完整配置。

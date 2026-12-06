@@ -9,13 +9,23 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 ## 功能
 
 - **备份内容可选**：「来源 → 子项」两级勾选，默认全选，支持三态全选与逐项展开，选择会持久化。
-- **WebDAV 上传**：内置坚果云、Koofr、InfiniCLOUD、pCloud（美国 / 欧洲）预设，也可自填地址与根目录。
+- **WebDAV 上传**：内置坚果云、Koofr、InfiniCLOUD、pCloud（美国 / 欧洲）预设，也可自填地址接入自建 NAS / 其他 WebDAV；IP 或域名、带不带端口、http 与 https 均可，自签名证书可忽略校验。
 - **本地副本**：每份快照上传成功后再存一份到本机，云端不可达时仍能恢复。
 - **可选加密**：填写加密密钥后，快照以 AES-256-GCM 整体加密（PBKDF2-SHA256 派生），文件名带 `.enc`。
 - **自动备份**：软件运行期间按 1 / 3 / 6 / 12 / 24 / 72 小时间隔执行，任务冲突时自动跳过。
 - **保留份数**：云端保留 1–5 份（默认 1），上传成功后自动清理更旧的云端快照，本地副本不受影响。
 - **恢复**：列表合并展示本地与云端快照；下载、写回都有进度，可随时取消；云端快照会缓存到本地，二次恢复不再重复下载。
 - **自动更新**：从 GitCode 发行版检查新版本，支持同版本新构建提示；下载后校验 SHA256，通过后由辅助进程覆盖 exe 并重启。
+
+## WebDAV 地址
+
+预设之外的自建 / NAS 服务直接填完整地址，须带 `http://` 或 `https://` 前缀，例如：
+
+- `https://dav.example.com/dav/`：域名，默认 443 端口
+- `http://192.168.1.10:5005/dav/`：局域网 IP 加端口，默认 80 端口
+- `https://nas.local:5006/dav/`：本地域名加端口
+
+端口按设备实际设置填写，不写时 `https` 走 443、`http` 走 80；地址须含 `http://` 或 `https://`，裸 IP 与裸域名会被拒绝。自签名证书的 NAS 勾选「忽略 HTTPS 证书错误」后即可连接（默认关闭，仅作用于本客户端）。
 
 ## 备份来源
 
@@ -111,7 +121,7 @@ internal/backup            备份规则、收集、清单与快照打包
 internal/restore           快照解包与文件级合并恢复
 internal/crypto            快照 AES-256-GCM 加解密
 internal/ccswitch          CC Switch SQLite 导出与合并
-internal/webdav            WebDAV 客户端（进度、超时与 404 处理）
+internal/webdav            WebDAV 客户端（进度、超时、证书校验开关与 404 处理）
 internal/update            GitCode 版本检查、下载校验与覆盖重启
 internal/config            配置读写与旧数据迁移
 assets/                    图标母版与 ICO

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +24,15 @@ type App struct{}
 
 // NewApp 创建服务实例。
 func NewApp() *App { return &App{} }
+
+// NewClient 是配置到 WebDAV 客户端的唯一转换点：按配置决定是否跳过证书校验。
+func NewClient(cfg *config.Config) *webdav.Client {
+	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
+	if cfg.Remote.InsecureTLS {
+		client.SkipTLSVerify()
+	}
+	return client
+}
 
 // GetConfig 读取当前配置。
 func (a *App) GetConfig() (*config.Config, error) {
@@ -92,7 +103,7 @@ func (a *App) TestConnection() error {
 	if err := ValidateRemote(cfg); err != nil {
 		return err
 	}
-	return webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg)).TestConnection()
+	return NewClient(cfg).TestConnection()
 }
 
 // BackupResult 是备份操作的返回结果。
@@ -117,6 +128,28 @@ func ValidateRemote(cfg *config.Config) error {
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("WebDAV 配置不完整，缺少：%s", strings.Join(missing, "、"))
+	}
+	return validateWebDAVURL(cfg.Remote.URL)
+}
+
+// validateWebDAVURL 校验地址结构：scheme 须为 http/https、主机非空、端口在 1-65535。
+// 只做结构校验，不校验域名/IP 字符，避免误伤 nas.local、IPv6 等局域网写法。
+func validateWebDAVURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("WebDAV 地址格式不正确：%w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("WebDAV 地址须以 http:// 或 https:// 开头")
+	}
+	if u.Hostname() == "" {
+		return fmt.Errorf("WebDAV 地址缺少服务器地址")
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("WebDAV 地址端口须在 1-65535 之间")
+		}
 	}
 	return nil
 }
@@ -152,7 +185,7 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 	if err := ValidateRemote(cfg); err != nil {
 		return nil, err
 	}
-	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
+	client := NewClient(cfg)
 	if err := client.TestConnection(); err != nil {
 		return nil, fmt.Errorf("WebDAV 连接失败，请检查地址、账号和密码：%w", err)
 	}
@@ -257,7 +290,7 @@ func (a *App) ListRemoteSnapshots() ([]RemoteSnapshot, error) {
 	if cfg.Remote.URL == "" {
 		return nil, fmt.Errorf("请先填写 WebDAV 服务器地址")
 	}
-	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
+	client := NewClient(cfg)
 	remoteDir := cfg.Remote.RootDir
 	if remoteDir == "" {
 		remoteDir = "ai-config-backup"
@@ -364,7 +397,7 @@ func (a *App) PeekRemote(ctx context.Context, name string, onDownload func(done,
 		}
 	}
 
-	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
+	client := NewClient(cfg)
 	remoteDir := cfg.Remote.RootDir
 	if remoteDir == "" {
 		remoteDir = "ai-config-backup"
@@ -403,7 +436,7 @@ func (a *App) RestoreFromRemote(ctx context.Context, name string, onProgress fun
 	if err != nil {
 		return nil, err
 	}
-	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
+	client := NewClient(cfg)
 	remoteDir := cfg.Remote.RootDir
 	if remoteDir == "" {
 		remoteDir = "ai-config-backup"
@@ -536,7 +569,7 @@ func (a *App) DeleteSnapshot(name string) (*DeleteResult, error) {
 	if cfg.Remote.URL == "" {
 		return result, nil
 	}
-	client := webdav.New(cfg.Remote.URL, cfg.Remote.Username, config.EffectivePassword(cfg))
+	client := NewClient(cfg)
 	remoteDir := cfg.Remote.RootDir
 	if remoteDir == "" {
 		remoteDir = "ai-config-backup"

@@ -94,6 +94,15 @@ func TestValidateRemote(t *testing.T) {
 		{"缺账户", &config.Config{Remote: config.Remote{URL: "https://dav.example.com", Password: "p"}}, false},
 		{"缺密码", &config.Config{Remote: config.Remote{URL: "https://dav.example.com", Username: "u"}}, false},
 		{"完整", &config.Config{Remote: config.Remote{URL: "https://dav.example.com", Username: "u", Password: "p"}}, true},
+		{"带端口", &config.Config{Remote: config.Remote{URL: "http://192.168.1.10:5005/dav/", Username: "u", Password: "p"}}, true},
+		{"带路径", &config.Config{Remote: config.Remote{URL: "https://dav.example.com/dav/", Username: "u", Password: "p"}}, true},
+		{"IPv6 带端口", &config.Config{Remote: config.Remote{URL: "https://[::1]:5006/dav/", Username: "u", Password: "p"}}, true},
+		{"局域网主机名", &config.Config{Remote: config.Remote{URL: "https://nas.local:5001/dav/", Username: "u", Password: "p"}}, true},
+		{"无 scheme", &config.Config{Remote: config.Remote{URL: "dav.example.com", Username: "u", Password: "p"}}, false},
+		{"非法 scheme", &config.Config{Remote: config.Remote{URL: "ftp://dav.example.com", Username: "u", Password: "p"}}, false},
+		{"端口越界", &config.Config{Remote: config.Remote{URL: "https://dav.example.com:70000/", Username: "u", Password: "p"}}, false},
+		{"端口非数字", &config.Config{Remote: config.Remote{URL: "https://dav.example.com:abc/", Username: "u", Password: "p"}}, false},
+		{"缺少主机", &config.Config{Remote: config.Remote{URL: "https:///dav/", Username: "u", Password: "p"}}, false},
 	}
 	for _, c := range cases {
 		err := appservice.ValidateRemote(c.cfg)
