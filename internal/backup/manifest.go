@@ -130,7 +130,10 @@ func LocalPath(home, snapPath string) (string, bool) {
 		parts[0] = ".windsurf"
 	case "windsurf":
 		return filepath.Join(home, ".codeium", filepath.Join(parts...)), true
-	case "opencode", "zed", "git":
+	case "opencode", "git":
+		return filepath.Join(home, ".config", filepath.Join(parts...)), true
+	case "zed":
+		// 已不再备份 Zed，保留映射只为让含 zed/ 的旧快照仍还原到原位置。
 		return filepath.Join(home, ".config", filepath.Join(parts...)), true
 	case "vscode":
 		return filepath.Join(home, "AppData", "Roaming", "Code", "User", filepath.Join(parts[1:]...)), true

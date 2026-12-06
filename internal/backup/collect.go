@@ -118,8 +118,6 @@ var rules = []sourceRule{
 	{src: ".kiro/settings/mcp.json", dst: "kiro/mcp.json", part: "kiro.config"},
 	{src: ".kiro/steering", dst: "kiro/steering", recursive: true, part: "kiro.config"},
 
-	{src: ".config/zed/settings.json", dst: "zed/settings.json", part: "zed.config"},
-
 	{src: ".pi/agent/mcp.json", dst: "pi/mcp.json", part: "pi.config"},
 
 	// Oh My Pi：用户级目录 ~/.omp/agent（含 profile 时为 ~/.omp/profiles/<名>/agent）。

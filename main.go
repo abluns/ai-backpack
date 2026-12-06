@@ -42,16 +42,20 @@ var providers = []string{"自定义", "坚果云", "Koofr", "InfiniCLOUD", "pClo
 // autoHoursOptions 自动备份间隔下拉选项，与 parseHours 配套。
 var autoHoursOptions = []string{"1 小时", "3 小时", "6 小时", "12 小时", "24 小时", "72 小时"}
 
-// keepSnapshotOptions 云端快照保留份数下拉选项，0 表示不限制，上限 5。
-var keepSnapshotOptions = []string{"不限", "1 份", "2 份", "3 份", "4 份", "5 份"}
+// keepSnapshotOptions 云端快照保留份数下拉选项，范围 1-5，默认 1 份。
+var keepSnapshotOptions = []string{"1 份", "2 份", "3 份", "4 份", "5 份"}
 
-// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.2 覆盖。
-var appVersion = "0.2.2"
+// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.3 覆盖。
+var appVersion = "0.2.3"
 
 const (
 	developerName = "abluns"
 	developerURL  = "https://www.aimole.cn"
-	releasesURL   = "https://gitcode.com/abluns/ai-config-backup/releases"
+	projectURL    = "https://gitcode.com/abluns/ai-config-backup"
+
+	// aboutLabelWidth 是「关于」页键值行的标签宽度，按最长标签「项目地址」（4 字）留足，
+	// 让版本、构建、技术栈、开发者、项目地址的取值左边缘对齐。
+	aboutLabelWidth = 64
 )
 
 // sidebarIcon 解析侧边栏图标。图标用 Lucide 的线性样式，描边取 currentColor，
@@ -60,13 +64,12 @@ func sidebarIcon(svg string) *ui.SVG { return ui.MustParseSVG([]byte(svg)) }
 
 // 侧边栏图标：路径取自 Lucide（ISC 许可），24×24 描边样式。
 var (
-	iconOverview  = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>`)
-	iconBackup    = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>`)
-	iconSnapshots = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>`)
-	iconSources   = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>`)
-	iconRemote    = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`)
-	iconAbout     = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`)
-	iconClose     = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`)
+	iconOverview = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>`)
+	iconBackup   = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>`)
+	iconSources  = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>`)
+	iconRemote   = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`)
+	iconAbout    = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`)
+	iconClose    = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`)
 )
 
 func knownProvider(p string) bool {
@@ -104,11 +107,9 @@ func hoursLabel(h int) string {
 	return "24 小时"
 }
 
-// parseKeep 把保留份数下拉文案转成数字，0 表示不限。
+// parseKeep 把保留份数下拉文案转成数字，范围 1-5，默认 1。
 func parseKeep(s string) int {
 	switch s {
-	case "1 份":
-		return 1
 	case "2 份":
 		return 2
 	case "3 份":
@@ -118,16 +119,16 @@ func parseKeep(s string) int {
 	case "5 份":
 		return 5
 	default:
-		return 0
+		return 1
 	}
 }
 
-// keepLabel 把保留份数转成下拉文案。
+// keepLabel 把保留份数转成下拉文案，超出范围时按默认 1 份显示。
 func keepLabel(n int) string {
-	if n < 1 || n > 5 {
-		return "不限"
+	if n < 1 || n > len(keepSnapshotOptions) {
+		return keepSnapshotOptions[0]
 	}
-	return keepSnapshotOptions[n]
+	return keepSnapshotOptions[n-1]
 }
 
 // app 是界面状态。
@@ -150,7 +151,7 @@ type app struct {
 
 	localSnapshots  []string
 	remoteSnapshots []appservice.RemoteSnapshot
-	remoteErr       string // 云端列表拉取失败的说明，在快照页内联显示
+	remoteErr       string // 云端列表拉取失败的说明，在快照卡片内联显示
 	remoteLoading   bool   // 云端列表拉取中（独立于 busy，避免慢网盘锁住全部按钮）
 	// remoteKey 是当前 remoteSnapshots 所属的 WebDAV 目标（地址+账号+根目录）。
 	// 换了服务商或地址后它与当前配置不一致，界面据此丢弃上一台服务器的列表。
@@ -253,6 +254,10 @@ func main() {
 			MinHeight: 640,
 			Content:   ui.View(a.view),
 		})
+		// 标题栏与任务栏图标。exe 文件图标由 rsrc_windows_amd64.syso 提供。
+		if err := a.win.SetIcon(logoPNG); err != nil {
+			log.Printf("设置窗口图标失败: %v", err)
+		}
 		a.loadSources()
 		a.refreshLocal()
 		// 启动时静默检查一次更新；失败只在「关于」页显示，不干扰使用。
@@ -289,15 +294,17 @@ func (a *app) view(c *ui.Context) {
 func (a *app) sidebar(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).Width(220).Shrink(0).Background(t.Surface).Children(func() {
-		ui.Column(c).Padding(16, 14, 8, 14).Gap(1).Children(func() {
-			ui.Text(c, "AI 配置快照备份").FontSize(14).Bold().SingleLine()
-			ui.Text(c, "多 IDE 配置 · 技能 · 记忆").FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
+		ui.Row(c).Padding(16, 14, 8, 14).Gap(10).AlignItems(ui.Center).Children(func() {
+			brandMark(c, 30)
+			ui.Column(c).Gap(1).Grow(1).MinWidth(0).Children(func() {
+				ui.Text(c, "AI 配置快照备份").FontSize(14).Bold().SingleLine()
+				ui.Text(c, "多 IDE 配置 · 技能 · 记忆").FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
+			})
 		})
 		page := a.router.Path()
 		if ui.Sidebar(c, &page, func() {
 			ui.SidebarItem(c, "/overview", iconOverview, "概览")
 			ui.SidebarItem(c, "/backup", iconBackup, "备份与恢复")
-			ui.SidebarItem(c, "/snapshots", iconSnapshots, "快照")
 			ui.SidebarItem(c, "/sources", iconSources, "备份内容")
 			ui.SidebarItem(c, "/remote", iconRemote, "WebDAV 设置")
 			ui.SidebarItem(c, "/about", iconAbout, "关于")
@@ -339,9 +346,6 @@ func (a *app) page(c *ui.Context, r *ui.Route) {
 	case r.Match("/backup"):
 		r.Title("备份与恢复")
 		a.backupPage(c)
-	case r.Match("/snapshots"):
-		r.Title("快照")
-		a.snapshotsPage(c)
 	case r.Match("/sources"):
 		r.Title("备份内容")
 		a.sourcesPage(c)
@@ -694,7 +698,7 @@ func (a *app) overviewPage(c *ui.Context) {
 						return
 					}
 					ui.PrimaryButton(c, "立即备份").Disabled(a.busy).OnClick(a.runBackup)
-					ui.Button(c, "查看快照").OnClick(func() { a.router.Push("/snapshots") })
+					ui.Button(c, "查看快照").OnClick(func() { a.router.Push("/backup") })
 				})
 			})
 			a.webdavPill(c, configured)
@@ -766,7 +770,7 @@ func (a *app) recentSnapshotsCard(c *ui.Context) {
 				accentBar(c)
 				ui.Text(c, "最近快照").Bold()
 			})
-			ui.Button(c, "全部快照").OnClick(func() { a.router.Push("/snapshots") })
+			ui.Button(c, "全部快照").OnClick(func() { a.router.Push("/backup") })
 		})
 		if len(rows) == 0 {
 			ui.Text(c, "还没有快照，点「立即备份」生成第一份。").TextColor(t.TextMuted)
@@ -840,27 +844,12 @@ func sourceChip(c *ui.Context, name string) {
 	})
 }
 
-// backupPage 是「备份与恢复」页：立即备份与自动备份策略。
+// backupPage 是「备份与恢复」页：生成新快照、恢复历史版本与自动备份策略。
 func (a *app) backupPage(c *ui.Context) {
 	t := c.Theme()
-	a.pageHeader(c, "备份与恢复", "把配置打包上传，或开启按间隔自动备份")
+	a.pageHeader(c, "备份与恢复", "生成新快照、恢复历史版本，或开启按间隔自动备份")
 
-	card(c, func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			accentBar(c)
-			ui.Text(c, "立即备份").Bold()
-		})
-		ui.Text(c, "按「备份内容」中的勾选打包，先上传到 WebDAV，再保存一份本地副本。").TextColor(t.TextMuted)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.PrimaryButton(c, "立即备份").Disabled(a.busy).OnClick(a.runBackup)
-			ui.Button(c, "查看快照").OnClick(func() { a.router.Push("/snapshots") })
-			last := "从未备份"
-			if strings.TrimSpace(a.cfg.LastBackup) != "" {
-				last = agoLabel(a.cfg.LastBackup)
-			}
-			ui.Text(c, "上次备份："+last).TextColor(t.TextMuted)
-		})
-	})
+	a.snapshotsCard(c)
 
 	card(c, func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
@@ -882,22 +871,31 @@ func (a *app) backupPage(c *ui.Context) {
 	})
 }
 
-// snapshotsPage 是快照页：本地与云端的合并列表，可恢复或删除。
-func (a *app) snapshotsPage(c *ui.Context) {
+// snapshotsCard 是「备份与恢复」页的快照卡片：立即备份入口 + 本地与云端合并列表，
+// 每一行可恢复到本机或删除。
+func (a *app) snapshotsCard(c *ui.Context) {
 	t := c.Theme()
-	a.pageHeader(c, "快照", "本地与云端的快照，可恢复到本机或删除")
 	rows := a.mergedSnapshotRows()
 	card(c, func() {
 		ui.Row(c).Fill().AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(8).Children(func() {
 				accentBar(c)
-				ui.Text(c, "全部快照").Bold()
+				ui.Text(c, "快照").Bold()
+				if len(rows) > 0 {
+					ui.Text(c, fmt.Sprintf("共 %d 个", len(rows))).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+				}
 			})
-			if len(rows) > 0 {
-				ui.Text(c, fmt.Sprintf("共 %d 个", len(rows))).TextColor(t.TextMuted)
-			}
 			ui.Button(c, "刷新列表").Disabled(a.remoteLoading || a.remoteTargetChanged()).OnClick(a.refreshSnapshots)
+			ui.PrimaryButton(c, "立即备份").Disabled(a.busy).OnClick(a.runBackup)
 		})
+
+		last := "从未备份"
+		if strings.TrimSpace(a.cfg.LastBackup) != "" {
+			last = agoLabel(a.cfg.LastBackup)
+		}
+		ui.Text(c, "按「备份内容」中的勾选打包，先上传到 WebDAV，再保存一份本地副本。上次备份："+last).
+			TextColor(t.TextMuted)
+
 		switch {
 		case a.remoteTargetChanged():
 			ui.Text(c, "WebDAV 目标已修改，保存配置后会自动刷新云端列表；当前不显示其他服务器上的快照。").
@@ -906,7 +904,7 @@ func (a *app) snapshotsPage(c *ui.Context) {
 			ui.Text(c, "云端列表暂时无法获取："+a.remoteErr).FontSize(t.FontSize - 2).TextColor(t.Danger)
 		}
 		if len(rows) == 0 {
-			ui.Text(c, "还没有快照，点「立即备份」生成第一份。").TextColor(t.TextMuted)
+			ui.Text(c, "还没有快照，点右上角「立即备份」生成第一份。").TextColor(t.TextMuted)
 			return
 		}
 		ui.Column(c).Fill().Gap(2).Children(func() {
@@ -934,25 +932,70 @@ func (a *app) aboutPage(c *ui.Context) {
 	t := c.Theme()
 	a.pageHeader(c, "关于", "版本、更新与数据位置")
 
+	// 「关于」页第一张卡：品牌区 + 版本与更新。
 	card(c, func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			accentBar(c)
-			ui.Text(c, "AI 配置快照备份").Bold()
+		ui.Row(c).AlignItems(ui.Center).Gap(14).Children(func() {
+			brandMark(c, 44)
+			ui.Column(c).Gap(1).Children(func() {
+				ui.Text(c, "AI 配置快照备份").FontSize(t.FontSize + 3).Bold()
+				ui.Text(c, "版本与更新").FontSize(t.FontSize - 1).TextColor(t.TextMuted)
+			})
 		})
-		ui.Text(c, "多 IDE 配置 · 技能 · 长期记忆").TextColor(t.TextMuted)
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "版本 "+appVersion).TextColor(t.TextMuted)
-			ui.Text(c, "构建 "+buildLabel()).TextColor(t.TextMuted)
+		ui.Divider(c)
+
+		// 版本号、更新状态与按钮排在同一行，状态文字与版本号之间留出间距。
+		ui.Row(c).Fill().AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Text(c, "版本").Width(aboutLabelWidth).TextColor(t.TextMuted)
+			ui.Text(c, appVersion)
+			color := t.TextMuted
+			if a.updateAvailable {
+				color = t.Accent
+			}
+			if a.updateErr != "" {
+				color = t.Danger
+			}
+			status := a.updateStatusText()
+			if a.updateErr != "" {
+				// 错误详情可能很长，这里只放简短结论，完整原因另起一行。
+				status = "检查失败"
+			}
+			ui.Text(c, status).TextColor(color).SingleLine()
+			ui.Button(c, "检测更新").Disabled(a.updateChecking || a.updateDlgOpen).OnClick(func() {
+				a.checkUpdate(true)
+			})
+			if a.updateAvailable {
+				ui.PrimaryButton(c, "下载并安装").Disabled(a.updateDlgOpen || a.busy || a.restoring).OnClick(func() {
+					a.askUpdate = true
+					a.win.Invalidate()
+				})
+			}
 		})
-		ui.Text(c, techStackLabel()).TextColor(t.TextMuted)
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "开发者").TextColor(t.TextMuted)
+		if a.updateErr != "" {
+			ui.Text(c, a.updateErr).FontSize(t.FontSize - 2).TextColor(t.Danger)
+		}
+
+		aboutRow(c, "构建", buildLabel())
+		aboutRow(c, "技术栈", techStackLabel())
+		ui.Row(c).Fill().Gap(12).Children(func() {
+			ui.Text(c, "开发者").Width(aboutLabelWidth).TextColor(t.TextMuted)
 			ui.Link(c, developerName, developerURL)
 		})
-		ui.Text(c, "快照只保存在本机和你的 WebDAV 网盘，不经过任何第三方服务。").TextColor(t.TextMuted)
-	})
+		ui.Row(c).Fill().Gap(12).Children(func() {
+			ui.Text(c, "项目地址").Width(aboutLabelWidth).TextColor(t.TextMuted)
+			ui.Link(c, strings.TrimPrefix(projectURL, "https://"), projectURL)
+		})
+		if a.latestRelease != nil && a.updateAvailable {
+			name := strings.TrimSpace(a.latestRelease.Name)
+			if name != "" && name != a.latestRelease.TagName && displayVersion(name) != displayVersion(a.latestRelease.TagName) {
+				ui.Text(c, name).TextColor(t.TextMuted)
+			}
+		}
 
-	a.updateCard(c)
+		ui.Divider(c)
+
+		ui.Text(c, "下载后会校验 SHA256；校验通过才关闭并覆盖当前程序，未保存的修改不会保留。").
+			FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+	})
 
 	card(c, func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
@@ -965,6 +1008,7 @@ func (a *app) aboutPage(c *ui.Context) {
 			aboutRow(c, "配置", filepath.Join(a.dataDir, "config.json"))
 			aboutRow(c, "快照", filepath.Join(a.dataDir, "snapshots"))
 		}
+		ui.Text(c, "快照只保存在本机和你的 WebDAV 网盘，不经过任何第三方服务。").TextColor(t.TextMuted)
 		ui.Text(c, "加密密钥只保存在本机。换机恢复时需要填写同一密钥，否则云端快照无法解密。").TextColor(t.TextMuted)
 	})
 
@@ -975,50 +1019,7 @@ func (a *app) aboutPage(c *ui.Context) {
 		})
 		ui.Text(c, "1. 在「WebDAV 设置」里填入网盘地址与账号。")
 		ui.Text(c, "2. 在「备份内容」里勾选要备份的配置。")
-		ui.Text(c, "3. 点「立即备份」上传；恢复时到「快照」页选择一份。")
-	})
-}
-
-// updateCard 是「关于」页的软件更新区：检查、下载并安装新版本。
-func (a *app) updateCard(c *ui.Context) {
-	t := c.Theme()
-	card(c, func() {
-		ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(8).Children(func() {
-				accentBar(c)
-				ui.Text(c, "软件更新").Bold()
-			})
-			ui.Button(c, "检测更新").Disabled(a.updateChecking || a.updateDlgOpen).OnClick(func() {
-				a.checkUpdate(true)
-			})
-			if a.updateAvailable {
-				ui.PrimaryButton(c, "下载并安装").Disabled(a.updateDlgOpen || a.busy || a.restoring).OnClick(func() {
-					a.askUpdate = true
-					a.win.Invalidate()
-				})
-			}
-		})
-
-		color := t.TextMuted
-		if a.updateAvailable {
-			color = t.Accent
-		}
-		if a.updateErr != "" {
-			color = t.Danger
-		}
-		ui.Text(c, a.updateStatusText()).TextColor(color)
-		if a.latestRelease != nil && a.updateAvailable {
-			name := strings.TrimSpace(a.latestRelease.Name)
-			if name != "" && name != a.latestRelease.TagName && displayVersion(name) != displayVersion(a.latestRelease.TagName) {
-				ui.Text(c, name).TextColor(t.TextMuted)
-			}
-		}
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "发行版").TextColor(t.TextMuted)
-			ui.Link(c, "GitCode", releasesURL)
-		})
-		ui.Text(c, "下载后会校验 SHA256；校验通过才关闭并覆盖当前程序，未保存的修改不会保留。").
-			FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+		ui.Text(c, "3. 点「立即备份」上传；恢复时在同一页的快照列表里选择一份。")
 	})
 }
 
@@ -1061,7 +1062,7 @@ func displayVersion(tag string) string {
 func aboutRow(c *ui.Context, label, value string) {
 	t := c.Theme()
 	ui.Row(c).Fill().Gap(12).Children(func() {
-		ui.Text(c, label).Width(48).TextColor(t.TextMuted)
+		ui.Text(c, label).Width(aboutLabelWidth).TextColor(t.TextMuted)
 		ui.Text(c, value).Grow(1).SingleLine()
 	})
 }
@@ -1269,7 +1270,7 @@ func (a *app) refreshSnapshots() {
 	a.fetchRemoteQuiet()
 }
 
-// fetchRemoteQuiet 在后台拉取云端列表。失败不弹框，只在快照页内联提示，
+// fetchRemoteQuiet 在后台拉取云端列表。失败不弹框，只在快照卡片内联提示，
 // 避免启动时因网络或配置问题打断用户。
 // 它使用独立的 remoteLoading，不占用全局 busy：慢速网盘下一次列表请求可能要几十秒，
 // 若复用 busy，备份/删除结束后所有操作按钮会被“顺手刷新”长期锁死。
@@ -1553,7 +1554,7 @@ func (a *app) runSnapshotOp(op func() (string, error)) {
 }
 
 // refreshRemoteAuto 在 WebDAV 配置完整时后台刷新一次云端列表。
-// 失败静默，只在快照页内联提示；不占用全局 busy。
+// 失败静默，只在快照卡片内联提示；不占用全局 busy。
 func (a *app) refreshRemoteAuto() {
 	cfg := *a.cfg
 	if a.password != "" {

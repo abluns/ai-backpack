@@ -1,4 +1,13 @@
+# 构建产物：build.py 输出到 bin/，go build . 默认落在根目录
 bin/
+/ai-config-backup.exe
+*.sha256
+
+# 编辑器 / 工具工作区
+.workbuddy/
+.zcode/
+.opencode/
+
+# 截图与临时图片；assets 下的图标资源需要入库
 *.png
 *.bmp
-.workbuddy/

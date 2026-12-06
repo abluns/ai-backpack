@@ -110,7 +110,7 @@ var sources = []sourceMeta{
 		parts: map[string]string{"windsurf.config": "MCP 配置"},
 	},
 	{
-		id: "gemini", title: "Gemini CLI", desc: "settings.json 与 GEMINI.md",
+		id: "gemini", title: "Gemini", desc: "settings.json 与 GEMINI.md",
 		parts: map[string]string{"gemini.config": "配置与记忆"},
 	},
 	{
@@ -122,11 +122,7 @@ var sources = []sourceMeta{
 		parts: map[string]string{"kiro.config": "MCP 与规则"},
 	},
 	{
-		id: "zed", title: "Zed", desc: "settings.json（含 MCP 配置）",
-		parts: map[string]string{"zed.config": "配置"},
-	},
-	{
-		id: "pi", title: "Pi CLI", desc: "MCP 配置（技能走 Agents 技能库）",
+		id: "pi", title: "Pi", desc: "MCP 配置（技能走 Agents 技能库）",
 		parts: map[string]string{"pi.config": "MCP 配置"},
 	},
 	{
@@ -137,7 +133,7 @@ var sources = []sourceMeta{
 		},
 	},
 	{
-		id: "dsh", title: "DSH", desc: "profiles 配置与登录凭证",
+		id: "dsh", title: "DSH Harness", desc: "profiles 配置与登录凭证",
 		parts: map[string]string{"dsh.config": "配置与凭证"},
 	},
 }

@@ -41,7 +41,7 @@ type Config struct {
 	AutoBackup      bool `json:"autoBackup,omitempty"`
 	AutoBackupHours int  `json:"autoBackupHours,omitempty"` // 0 视为 24
 
-	// KeepSnapshots 是云端快照保留份数（1-5），0 表示不限制。
+	// KeepSnapshots 是云端快照保留份数（1-5，默认 1）。
 	// 每次备份上传成功后，超出份数的最旧云端快照会被删除；本地副本不受影响。
 	KeepSnapshots int `json:"keepSnapshots,omitempty"`
 
@@ -164,15 +164,19 @@ func Load() (*Config, error) {
 }
 
 // LoadOrCreate 读取配置，不存在时返回一份带默认值的配置。
+// 保留份数不足 1（旧配置里的「不限」）时按默认 1 份处理。
 func LoadOrCreate() (*Config, error) {
 	cfg, err := Load()
 	if err == nil {
+		if cfg.KeepSnapshots < 1 {
+			cfg.KeepSnapshots = 1
+		}
 		return cfg, nil
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
-	return &Config{Theme: "light"}, nil
+	return &Config{Theme: "light", KeepSnapshots: 1}, nil
 }
 
 // Save 写入配置，权限设为仅当前用户可读写。

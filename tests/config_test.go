@@ -39,6 +39,34 @@ func TestLoadOrCreateAndSave(t *testing.T) {
 	}
 }
 
+func TestKeepSnapshotsDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", home)
+
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		t.Fatalf("LoadOrCreate: %v", err)
+	}
+	if cfg.KeepSnapshots != 1 {
+		t.Fatalf("默认保留份数 = %d, 期望 1", cfg.KeepSnapshots)
+	}
+
+	// 旧配置里的 0（原「不限」）读回后应归一到 1 份。
+	cfg.KeepSnapshots = 0
+	if err := config.Save(cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	got, err := config.LoadOrCreate()
+	if err != nil {
+		t.Fatalf("LoadOrCreate: %v", err)
+	}
+	if got.KeepSnapshots != 1 {
+		t.Fatalf("旧配置归一的保留份数 = %d, 期望 1", got.KeepSnapshots)
+	}
+}
+
 func TestLoadNotFound(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

@@ -155,12 +155,13 @@ func TestLocalPathMapping(t *testing.T) {
 		"gemini/settings.json":            filepath.Join(home, ".gemini", "settings.json"),
 		"qwen/QWEN.md":                    filepath.Join(home, ".qwen", "QWEN.md"),
 		"kiro/steering/product.md":        filepath.Join(home, ".kiro", "steering", "product.md"),
-		"zed/settings.json":               filepath.Join(home, ".config", "zed", "settings.json"),
-		"pi/mcp.json":                     filepath.Join(home, ".pi", "agent", "mcp.json"),
-		"omp/config.yml":                  filepath.Join(home, ".omp", "agent", "config.yml"),
-		"omp/commands/review.md":          filepath.Join(home, ".omp", "agent", "commands", "review.md"),
-		"dsh/credentials.yaml":            filepath.Join(home, ".dsh", ".credentials.yaml"),
-		"vscode/settings.json":            filepath.Join(home, "AppData", "Roaming", "Code", "User", "settings.json"),
+		// Zed 已不再备份，但旧快照里的 zed/ 仍应还原到原位置。
+		"zed/settings.json":      filepath.Join(home, ".config", "zed", "settings.json"),
+		"pi/mcp.json":            filepath.Join(home, ".pi", "agent", "mcp.json"),
+		"omp/config.yml":         filepath.Join(home, ".omp", "agent", "config.yml"),
+		"omp/commands/review.md": filepath.Join(home, ".omp", "agent", "commands", "review.md"),
+		"dsh/credentials.yaml":   filepath.Join(home, ".dsh", ".credentials.yaml"),
+		"vscode/settings.json":   filepath.Join(home, "AppData", "Roaming", "Code", "User", "settings.json"),
 	}
 	for snap, want := range cases {
 		got, ok := backup.LocalPath(home, snap)
@@ -284,7 +285,6 @@ func TestCommonIDESources(t *testing.T) {
 		".qwen/settings.json":                        `{}`,
 		".kiro/settings/mcp.json":                    `{}`,
 		".kiro/steering/product.md":                  "steering",
-		".config/zed/settings.json":                  `{}`,
 		".pi/agent/mcp.json":                         `{}`,
 		".omp/agent/config.yml":                      "model: x\n",
 		".omp/agent/mcp.json":                        `{}`,
@@ -309,7 +309,7 @@ func TestCommonIDESources(t *testing.T) {
 	for _, s := range infos {
 		byID[s.ID] = s
 	}
-	for _, id := range []string{"cursor", "windsurf", "gemini", "qwen", "kiro", "zed", "pi", "omp", "dsh", "vscode"} {
+	for _, id := range []string{"cursor", "windsurf", "gemini", "qwen", "kiro", "pi", "omp", "dsh", "vscode"} {
 		s, ok := byID[id]
 		if !ok {
 			t.Fatalf("缺少来源 %s", id)
@@ -340,7 +340,6 @@ func TestCommonIDESources(t *testing.T) {
 		"omp/config.yml",
 		"omp/mcp.json",
 		"omp/commands/review.md",
-		"zed/settings.json",
 		"pi/mcp.json",
 		"dsh/credentials.yaml",
 		"dsh/profiles/desktop/cordis.patch.yml",
