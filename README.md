@@ -21,8 +21,8 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 预设之外的自建 / NAS 服务直接填完整地址，须带 `http://` 或 `https://` 前缀，例如：
 
-- `https://dav.example.com/dav/`：域名，默认 443 端口
-- `http://192.168.1.10:5005/dav/`：局域网 IP 加端口，默认 80 端口
+- `https://dav.example.com/dav/`：域名，不写端口时走 443
+- `http://192.168.1.10:5005/dav/`：局域网 IP 加端口（按设备实际填写）
 - `https://nas.local:5006/dav/`：本地域名加端口
 
 端口按设备实际设置填写，不写时 `https` 走 443、`http` 走 80；地址须含 `http://` 或 `https://`，裸 IP 与裸域名会被拒绝。自签名证书的 NAS 勾选「忽略 HTTPS 证书错误」后即可连接（默认关闭，仅作用于本客户端）。

@@ -44,8 +44,8 @@ var autoHoursOptions = []string{"1 小时", "3 小时", "6 小时", "12 小时",
 // keepSnapshotOptions 云端快照保留份数下拉选项，范围 1-5，默认 1 份。
 var keepSnapshotOptions = []string{"1 份", "2 份", "3 份", "4 份", "5 份"}
 
-// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.4 覆盖。
-var appVersion = "0.2.4"
+// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.5 覆盖。
+var appVersion = "0.2.5"
 
 const (
 	developerName = "abluns"
@@ -707,7 +707,7 @@ func (a *app) overviewPage(c *ui.Context) {
 		})
 	})
 
-	a.recentSnapshotsCard(c)
+	a.dataLocationCard(c)
 	a.contentSummaryCard(c)
 }
 
@@ -762,31 +762,22 @@ func (a *app) webdavPill(c *ui.Context, configured bool) {
 	})
 }
 
-// recentSnapshotsCard 在首页展示最近 3 份快照。
-func (a *app) recentSnapshotsCard(c *ui.Context) {
+// dataLocationCard 展示配置与快照的落盘位置，概览与「关于」页共用。
+func (a *app) dataLocationCard(c *ui.Context) {
 	t := c.Theme()
-	rows := a.mergedSnapshotRows()
 	card(c, func() {
-		ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(8).Children(func() {
-				accentBar(c)
-				ui.Text(c, "最近快照").Bold()
-			})
-			ui.Button(c, "全部快照").OnClick(func() { a.router.Push("/backup") })
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			accentBar(c)
+			ui.Text(c, "数据位置").Bold()
 		})
-		if len(rows) == 0 {
-			ui.Text(c, "还没有快照，点「立即备份」生成第一份。").TextColor(t.TextMuted)
-			return
+		if a.dataDir == "" {
+			ui.Text(c, "无法获取数据目录。").TextColor(t.TextMuted)
+		} else {
+			aboutRow(c, "配置", filepath.Join(a.dataDir, "config.json"))
+			aboutRow(c, "快照", filepath.Join(a.dataDir, "snapshots"))
 		}
-		shown := rows
-		if len(shown) > 3 {
-			shown = shown[:3]
-		}
-		ui.Column(c).Fill().Gap(2).Children(func() {
-			for _, r := range shown {
-				a.snapshotRowView(c, r, false)
-			}
-		})
+		ui.Text(c, "快照只保存在本机和你的 WebDAV 网盘，不经过任何第三方服务。").TextColor(t.TextMuted)
+		ui.Text(c, "加密密钥只保存在本机。换机恢复时需要填写同一密钥，否则云端快照无法解密。").TextColor(t.TextMuted)
 	})
 }
 
@@ -895,9 +886,6 @@ func (a *app) snapshotsCard(c *ui.Context) {
 		if strings.TrimSpace(a.cfg.LastBackup) != "" {
 			last = agoLabel(a.cfg.LastBackup)
 		}
-		ui.Text(c, "按「备份内容」中的勾选打包，先上传到 WebDAV，再保存一份本地副本。上次备份："+last).
-			TextColor(t.TextMuted)
-
 		switch {
 		case a.remoteTargetChanged():
 			ui.Text(c, "WebDAV 目标已修改，保存配置后会自动刷新云端列表；当前不显示其他服务器上的快照。").
@@ -907,13 +895,18 @@ func (a *app) snapshotsCard(c *ui.Context) {
 		}
 		if len(rows) == 0 {
 			ui.Text(c, "还没有快照，点右上角「立即备份」生成第一份。").TextColor(t.TextMuted)
-			return
+		} else {
+			ui.Column(c).Fill().Gap(2).Children(func() {
+				for i, r := range rows {
+					if i > 0 {
+						ui.Divider(c)
+					}
+					a.snapshotRowView(c, r)
+				}
+			})
 		}
-		ui.Column(c).Fill().Gap(2).Children(func() {
-			for _, r := range rows {
-				a.snapshotRowView(c, r, true)
-			}
-		})
+		ui.Text(c, "按「备份内容」中的勾选打包，先上传到 WebDAV，再保存一份本地副本。上次备份："+last).
+			TextColor(t.TextMuted)
 	})
 }
 
@@ -929,10 +922,10 @@ func (a *app) remotePage(c *ui.Context) {
 	a.formCard(c)
 }
 
-// aboutPage 汇总版本、更新、数据位置与使用流程。
+// aboutPage 汇总版本、更新与使用流程。
 func (a *app) aboutPage(c *ui.Context) {
 	t := c.Theme()
-	a.pageHeader(c, "关于", "版本、更新与数据位置")
+	a.pageHeader(c, "关于", "版本与更新")
 
 	// 「关于」页第一张卡：品牌区 + 版本与更新。
 	card(c, func() {
@@ -1002,21 +995,6 @@ func (a *app) aboutPage(c *ui.Context) {
 	card(c, func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			accentBar(c)
-			ui.Text(c, "数据位置").Bold()
-		})
-		if a.dataDir == "" {
-			ui.Text(c, "无法获取数据目录。").TextColor(t.TextMuted)
-		} else {
-			aboutRow(c, "配置", filepath.Join(a.dataDir, "config.json"))
-			aboutRow(c, "快照", filepath.Join(a.dataDir, "snapshots"))
-		}
-		ui.Text(c, "快照只保存在本机和你的 WebDAV 网盘，不经过任何第三方服务。").TextColor(t.TextMuted)
-		ui.Text(c, "加密密钥只保存在本机。换机恢复时需要填写同一密钥，否则云端快照无法解密。").TextColor(t.TextMuted)
-	})
-
-	card(c, func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			accentBar(c)
 			ui.Text(c, "使用流程").Bold()
 		})
 		ui.Text(c, "1. 在「WebDAV 设置」里填入网盘地址与账号。")
@@ -1060,7 +1038,7 @@ func displayVersion(tag string) string {
 	return tag
 }
 
-// aboutRow 是「关于」页的一行键值。
+// aboutRow 是一行键值（概览的数据位置与「关于」页共用）。
 func aboutRow(c *ui.Context, label, value string) {
 	t := c.Theme()
 	ui.Row(c).Fill().Gap(12).Children(func() {
@@ -1137,9 +1115,9 @@ func (a *app) persistAuto() {
 	a.win.Invalidate()
 }
 
-// snapshotRowView 渲染一行快照。actions 为 true 时带恢复与删除按钮。
+// snapshotRowView 渲染一行快照，带恢复与删除按钮。
 // 不用内部滚动容器：整页只有页面级滚动，嵌套 Scroll 会让高度计算失真。
-func (a *app) snapshotRowView(c *ui.Context, r snapshotRow, actions bool) {
+func (a *app) snapshotRowView(c *ui.Context, r snapshotRow) {
 	t := c.Theme()
 	ui.Row(c).Key(r.name).Fill().Gap(10).AlignItems(ui.Center).Padding(6, 0).Children(func() {
 		ui.Column(c).Grow(1).Gap(1).Children(func() {
@@ -1150,9 +1128,6 @@ func (a *app) snapshotRowView(c *ui.Context, r snapshotRow, actions bool) {
 			}
 			ui.Text(c, meta).FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
 		})
-		if !actions {
-			return
-		}
 		if ui.Button(c, "恢复").Disabled(a.busy).Clicked() {
 			a.beginRestore(r.name, !r.hasLocal)
 		}
