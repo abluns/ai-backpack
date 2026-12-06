@@ -7,7 +7,3 @@ bin/
 .workbuddy/
 .zcode/
 .opencode/
-
-# 截图与临时图片；assets 下的图标资源需要入库
-*.png
-*.bmp
