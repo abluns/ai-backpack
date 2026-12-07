@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -63,6 +64,25 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 		return nil, fmt.Errorf("不支持的清单版本 %d", m.Version)
 	}
 	return m, nil
+}
+
+// Fingerprint 把条目列表（路径 + 校验值）压成一个指纹，用于判断两次备份的内容是否一致。
+// 条目顺序可能因 extras 先写入而不同，先排序再算，保证可比。
+func Fingerprint(entries []Entry) string {
+	pairs := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.Path == "manifest.json" {
+			continue
+		}
+		pairs = append(pairs, e.Path+"\x00"+e.SHA256)
+	}
+	sort.Strings(pairs)
+	h := sha256.New()
+	for _, p := range pairs {
+		h.Write([]byte(p))
+		h.Write([]byte("\n"))
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // snapshotPath 把本机绝对路径转换为快照内相对路径。
@@ -121,6 +141,8 @@ func LocalPath(home, snapPath string) (string, bool) {
 		return filepath.Join(home, ".pi", "agent", filepath.Join(parts[1:]...)), true
 	case "omp":
 		return filepath.Join(home, ".omp", "agent", filepath.Join(parts[1:]...)), true
+	case "omp-profiles":
+		return filepath.Join(home, ".omp", "profiles", filepath.Join(parts[1:]...)), true
 	case "dsh":
 		if len(parts) == 2 && parts[1] == "credentials.yaml" {
 			return filepath.Join(home, ".dsh", ".credentials.yaml"), true
@@ -137,8 +159,15 @@ func LocalPath(home, snapPath string) (string, bool) {
 		return filepath.Join(home, ".config", filepath.Join(parts...)), true
 	case "vscode":
 		return filepath.Join(home, "AppData", "Roaming", "Code", "User", filepath.Join(parts[1:]...)), true
+	case "vscode-insiders":
+		return filepath.Join(home, "AppData", "Roaming", "Code - Insiders", "User", filepath.Join(parts[1:]...)), true
+	case "claude-desktop":
+		return filepath.Join(home, "AppData", "Roaming", "Claude", filepath.Join(parts[1:]...)), true
 	case "mcp.json", "claude.json", "gitconfig", "npmrc":
 		parts[0] = "." + parts[0]
+	default:
+		// 未知前缀一律拒绝：快照可能来自明文 WebDAV，不能被当成任意路径写进主目录。
+		return "", false
 	}
 	return filepath.Join(home, filepath.Join(parts...)), true
 }

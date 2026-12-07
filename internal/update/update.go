@@ -132,7 +132,7 @@ func (r *Release) WindowsAsset() (Asset, error) {
 		if !strings.HasSuffix(name, ".exe") {
 			continue
 		}
-		if strings.Contains(name, "ai-config-backup") {
+		if strings.Contains(name, repoName) {
 			return a, nil
 		}
 		if fallback < 0 {

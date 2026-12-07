@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/abluns/ai-config-backup/internal/appservice"
+	"github.com/abluns/ai-config-backup/internal/backup"
 	"github.com/abluns/ai-config-backup/internal/config"
 	"github.com/abluns/ai-config-backup/internal/restore"
 	"github.com/abluns/ai-config-backup/internal/update"
@@ -38,14 +39,14 @@ var presets = map[string]string{
 // providers 服务商下拉的选项。
 var providers = []string{"自定义", "坚果云", "Koofr", "InfiniCLOUD", "pCloud（美国）", "pCloud（欧洲）"}
 
-// autoHoursOptions 自动备份间隔下拉选项，与 parseHours 配套。
-var autoHoursOptions = []string{"1 小时", "3 小时", "6 小时", "12 小时", "24 小时", "72 小时"}
+// autoHourOptions、keepOptions 是下拉文案，取值集合统一在 internal/config 维护。
+var (
+	autoHourOptions = config.AutoBackupHourOptions()
+	keepOptions     = config.KeepOptions()
+)
 
-// keepSnapshotOptions 云端快照保留份数下拉选项，范围 1-5，默认 1 份。
-var keepSnapshotOptions = []string{"1 份", "2 份", "3 份", "4 份", "5 份"}
-
-// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.5 覆盖。
-var appVersion = "0.2.5"
+// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.6 覆盖。
+var appVersion = "0.2.6"
 
 const (
 	developerName = "abluns"
@@ -55,6 +56,25 @@ const (
 	// aboutLabelWidth 是「关于」页键值行的标签宽度，按最长标签「项目地址」（4 字）留足，
 	// 让版本、构建、技术栈、开发者、项目地址的取值左边缘对齐。
 	aboutLabelWidth = 64
+
+	// 窗口初始尺寸与最小尺寸。
+	windowWidth     = 980
+	windowHeight    = 800
+	windowMinWidth  = 840
+	windowMinHeight = 640
+
+	// restoreTimeout 恢复超过该时长仍未完成时，进度弹框显示超时标志。
+	// 只覆盖本地写回与云端下载，均为慢速网络场景（100KB/s 下 5MB 约 51 秒），放宽到 120 秒。
+	restoreTimeout = 120 * time.Second
+
+	// updateCheckTimeout 是检查更新接口的超时；超时只影响「关于」页的状态文字。
+	updateCheckTimeout = 20 * time.Second
+
+	// manualBackupOverdue 是未开自动备份时的逾期阈值：超过 7 天没备份就在首页提醒。
+	manualBackupOverdue = 7 * 24 * time.Hour
+
+	// autoBackupCheckInterval 是自动备份后台循环的轮询间隔。
+	autoBackupCheckInterval = time.Minute
 )
 
 // sidebarIcon 解析侧边栏图标。图标用 Lucide 的线性样式，描边取 currentColor，
@@ -80,56 +100,6 @@ func knownProvider(p string) bool {
 	return false
 }
 
-func parseHours(s string) int {
-	switch s {
-	case "1 小时":
-		return 1
-	case "3 小时":
-		return 3
-	case "6 小时":
-		return 6
-	case "12 小时":
-		return 12
-	case "72 小时":
-		return 72
-	default:
-		return 24
-	}
-}
-
-func hoursLabel(h int) string {
-	for _, o := range autoHoursOptions {
-		if parseHours(o) == h {
-			return o
-		}
-	}
-	return "24 小时"
-}
-
-// parseKeep 把保留份数下拉文案转成数字，范围 1-5，默认 1。
-func parseKeep(s string) int {
-	switch s {
-	case "2 份":
-		return 2
-	case "3 份":
-		return 3
-	case "4 份":
-		return 4
-	case "5 份":
-		return 5
-	default:
-		return 1
-	}
-}
-
-// keepLabel 把保留份数转成下拉文案，超出范围时按默认 1 份显示。
-func keepLabel(n int) string {
-	if n < 1 || n > len(keepSnapshotOptions) {
-		return keepSnapshotOptions[0]
-	}
-	return keepSnapshotOptions[n-1]
-}
-
 // app 是界面状态。
 type app struct {
 	win *mygo.Window
@@ -146,7 +116,7 @@ type app struct {
 	sources   []appservice.SourceSelectionInfo // 本机检测到的备份来源
 	selection map[string]bool                  // part ID -> 是否纳入
 	autoHours string                           // 自动备份间隔（下拉绑定）
-	keepLabel string                           // 云端快照保留份数（下拉绑定）
+	keepLabel string                           // 快照保留份数（本地与云端共用，下拉绑定）
 
 	localSnapshots  []string
 	remoteSnapshots []appservice.RemoteSnapshot
@@ -240,17 +210,17 @@ func main() {
 	if dir, err := config.DataDir(); err == nil {
 		a.dataDir = dir
 	}
-	a.autoHours = hoursLabel(cfg.AutoBackupHours)
-	a.keepLabel = keepLabel(cfg.KeepSnapshots)
+	a.autoHours = config.AutoBackupHoursLabel(cfg.AutoBackupHours)
+	a.keepLabel = config.KeepLabel(cfg.KeepSnapshots)
 	a.remoteKey = remoteIdentity(cfg)
 
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "AI 配置快照备份",
-			Width:     980,
-			Height:    800,
-			MinWidth:  840,
-			MinHeight: 640,
+			Width:     windowWidth,
+			Height:    windowHeight,
+			MinWidth:  windowMinWidth,
+			MinHeight: windowMinHeight,
 			Content:   ui.View(a.view),
 		})
 		// 标题栏与任务栏图标。exe 文件图标由 rsrc_windows_amd64.syso 提供。
@@ -621,7 +591,7 @@ func (a *app) formCard(c *ui.Context) {
 			})
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				ui.Text(c, "远程根目录").TextColor(t.TextMuted)
-				ui.TextInput(c, &a.cfg.Remote.RootDir).Fill().Placeholder("ai-config-backup")
+				ui.TextInput(c, &a.cfg.Remote.RootDir).Fill().Placeholder(config.AppName)
 			})
 		})
 		ui.Column(c).Fill().Gap(4).Children(func() {
@@ -649,18 +619,14 @@ func (a *app) formCard(c *ui.Context) {
 				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 		})
 		ui.Column(c).Fill().Gap(4).Children(func() {
-			ui.Text(c, "云端快照保留份数").TextColor(t.TextMuted)
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				if ui.Select(c, &a.keepLabel, keepSnapshotOptions).Width(120).Height(34).Changed() {
-					a.cfg.KeepSnapshots = parseKeep(a.keepLabel)
-					if err := config.Save(a.cfg); err != nil {
-						a.showDialog("保存保留份数失败", err.Error())
-					}
-					a.win.Invalidate()
+			ui.Text(c, "快照保留份数（本地与云端共用）").TextColor(t.TextMuted)
+			if ui.Select(c, &a.keepLabel, keepOptions).Width(120).Height(34).Changed() {
+				a.cfg.KeepSnapshots = config.ParseKeep(a.keepLabel)
+				if err := config.Save(a.cfg); err != nil {
+					a.showDialog("保存保留份数失败", err.Error())
 				}
-				ui.Text(c, "每次备份上传成功后删除最旧的云端快照，本地副本不受影响。").
-					FontSize(t.FontSize - 2).TextColor(t.TextMuted)
-			})
+				a.win.Invalidate()
+			}
 		})
 		ui.Row(c).Gap(8).Children(func() {
 			label := "测试连接"
@@ -740,13 +706,10 @@ func (a *app) overviewStatus(configured bool) (string, string) {
 func (a *app) backupOverdue() bool {
 	age := lastBackupAge(a.cfg.LastBackup)
 	if a.cfg.AutoBackup {
-		hours := a.cfg.AutoBackupHours
-		if hours <= 0 {
-			hours = 24
-		}
+		hours := config.NormalizeAutoBackupHours(a.cfg.AutoBackupHours)
 		return age > time.Duration(hours)*time.Hour
 	}
-	return age > 7*24*time.Hour
+	return age > manualBackupOverdue
 }
 
 // webdavPill 是首页右上角的 WebDAV 状态标记。
@@ -856,7 +819,7 @@ func (a *app) backupPage(c *ui.Context) {
 				a.cfg.AutoBackup = auto
 				a.persistAuto()
 			}
-			if ui.Select(c, &a.autoHours, autoHoursOptions).Height(34).Disabled(!a.cfg.AutoBackup).Changed() {
+			if ui.Select(c, &a.autoHours, autoHourOptions).Height(34).Disabled(!a.cfg.AutoBackup).Changed() {
 				a.persistAuto()
 			}
 		})
@@ -882,10 +845,6 @@ func (a *app) snapshotsCard(c *ui.Context) {
 			ui.PrimaryButton(c, "立即备份").Disabled(a.busy).OnClick(a.runBackup)
 		})
 
-		last := "从未备份"
-		if strings.TrimSpace(a.cfg.LastBackup) != "" {
-			last = agoLabel(a.cfg.LastBackup)
-		}
 		switch {
 		case a.remoteTargetChanged():
 			ui.Text(c, "WebDAV 目标已修改，保存配置后会自动刷新云端列表；当前不显示其他服务器上的快照。").
@@ -905,8 +864,6 @@ func (a *app) snapshotsCard(c *ui.Context) {
 				}
 			})
 		}
-		ui.Text(c, "按「备份内容」中的勾选打包，先上传到 WebDAV，再保存一份本地副本。上次备份："+last).
-			TextColor(t.TextMuted)
 	})
 }
 
@@ -1106,7 +1063,7 @@ func buildInfo() (string, time.Time) {
 
 // persistAuto 把自动备份设置落盘。
 func (a *app) persistAuto() {
-	a.cfg.AutoBackupHours = parseHours(a.autoHours)
+	a.cfg.AutoBackupHours = config.ParseAutoBackupHours(a.autoHours)
 	if err := config.Save(a.cfg); err != nil {
 		a.showDialog("保存自动备份设置失败", err.Error())
 	}
@@ -1140,10 +1097,10 @@ func (a *app) snapshotRowView(c *ui.Context, r snapshotRow) {
 
 // snapshotTitle 把快照文件名里的时间戳转成可读时间；解析失败时退回原文件名。
 func snapshotTitle(name string) string {
-	base := strings.TrimPrefix(name, "ai-config-")
+	base := strings.TrimPrefix(name, backup.SnapshotPrefix)
 	base = strings.TrimSuffix(base, ".enc")
 	base = strings.TrimSuffix(base, ".zip")
-	if t, err := time.ParseInLocation("20060102-150405", base, time.Local); err == nil {
+	if t, err := time.ParseInLocation(backup.StampLayout, base, time.Local); err == nil {
 		return t.Format("2006/1/2 15:04:05")
 	}
 	return name
@@ -1179,7 +1136,7 @@ func agoLabel(stamp string) string {
 	if stamp == "" {
 		return "—"
 	}
-	t, err := time.ParseInLocation("2006-01-02 15:04:05", stamp, time.Local)
+	t, err := time.ParseInLocation(config.TimeLayout, stamp, time.Local)
 	if err != nil {
 		return stamp
 	}
@@ -1465,15 +1422,12 @@ func (a *app) alertsView(c *ui.Context) {
 // autoBackupLoop 每分钟检查一次是否到达自动备份时间。到点且空闲则执行备份。
 func (a *app) autoBackupLoop() {
 	for {
-		time.Sleep(time.Minute)
+		time.Sleep(autoBackupCheckInterval)
 		cfg, err := config.LoadOrCreate()
 		if err != nil || !cfg.AutoBackup || a.busy {
 			continue
 		}
-		interval := time.Duration(cfg.AutoBackupHours) * time.Hour
-		if interval <= 0 {
-			interval = 24 * time.Hour
-		}
+		interval := time.Duration(config.NormalizeAutoBackupHours(cfg.AutoBackupHours)) * time.Hour
 		if lastBackupAge(cfg.LastBackup) < interval {
 			continue
 		}
@@ -1492,7 +1446,7 @@ func (a *app) autoBackupLoop() {
 
 // lastBackupAge 解析 LastBackup（本地时间格式）并返回距今时长；解析失败返回极大值（视为到期）。
 func lastBackupAge(s string) time.Duration {
-	if t, err := time.ParseInLocation("2006-01-02 15:04:05", s, time.Local); err == nil {
+	if t, err := time.ParseInLocation(config.TimeLayout, s, time.Local); err == nil {
 		return time.Since(t)
 	}
 	return time.Duration(1 << 62)
@@ -1503,6 +1457,9 @@ func (a *app) doBackup(ctx context.Context) (string, error) {
 	res, err := a.svc.BackupContext(ctx, nil, nil, nil)
 	if err != nil {
 		return "", err
+	}
+	if res.Skipped {
+		return "内容与上次一致，已跳过", nil
 	}
 	return fmt.Sprintf("%s（%d 个文件，%s），已上传云端", res.Filename, res.Files, res.Size), nil
 }
@@ -1542,10 +1499,6 @@ func (a *app) refreshRemoteAuto() {
 	}
 	a.fetchRemoteQuiet()
 }
-
-// restoreTimeout 恢复超过该时长仍未完成时，进度弹框显示超时标志。
-// 只覆盖本地写回与云端下载，均为慢速网络场景（100KB/s 下 5MB 约 51 秒），放宽到 120 秒。
-const restoreTimeout = 120 * time.Second
 
 // runRestore 在后台执行恢复，进度弹框显示条目进度。
 // onProgress 的回调发生在恢复 goroutine，经 win.Update 回传主线程。
@@ -1808,7 +1761,7 @@ func (a *app) checkUpdate(manual bool) {
 	a.win.Invalidate()
 	win := a.win
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 		defer cancel()
 		rel, err := update.Latest(ctx)
 		win.Update(func() {
@@ -1866,7 +1819,7 @@ func (a *app) beginUpdateDownload() {
 	}
 
 	// 系统临时目录：下载和校验都完成后才动当前 exe。
-	dir, err := os.MkdirTemp("", "ai-config-backup-update-")
+	dir, err := os.MkdirTemp("", config.AppName+"-update-")
 	if err != nil {
 		a.showDialog("更新失败", "创建临时目录失败："+err.Error())
 		a.win.Invalidate()
@@ -2011,6 +1964,7 @@ func (a *app) restoreConfirmView(c *ui.Context) {
 			ui.Divider(c)
 			ui.Text(c, "恢复规则").Bold()
 			restoreRule(c, "技能（agents/skills）", "内容不同也覆盖；覆盖前先整体备份原目录")
+			restoreRule(c, "MCP 配置", "只补入本机没有的服务器；同名服务器保留本机设置")
 			restoreRule(c, "其他配置文件", "只补入缺失的文件；同名且已存在的一律不动")
 			restoreRule(c, "CC Switch 配置表", "按主键合并写回数据库，不删除其他数据")
 			ui.Row(c).Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
@@ -2053,6 +2007,9 @@ func (a *app) startRestoreConfirmed(name string, fromRemote bool, data []byte) {
 		}
 		msg := fmt.Sprintf("新增 %d 个，覆盖 %d 个（技能），跳过 %d 个，失败 %d 个",
 			res.Written, res.Overwritten, res.Skipped, res.Failed)
+		if res.MergedItems > 0 {
+			msg += fmt.Sprintf("；合并 MCP %d 个（%d 个文件）", res.MergedItems, res.MergedFiles)
+		}
 		if res.SkillsBackup != "" {
 			msg += "；skills 已先备份到 " + res.SkillsBackup
 		}
@@ -2282,6 +2239,8 @@ func (a *app) startBackup() {
 				a.toast("已取消备份。")
 			case err != nil:
 				a.showDialog("备份失败", err.Error())
+			case res != nil && res.Skipped:
+				a.toast("内容与上次备份一致，已跳过打包上传。")
 			case res != nil:
 				a.toast(fmt.Sprintf("%s（%d 个文件，%s），已上传云端", res.Filename, res.Files, res.Size))
 			}

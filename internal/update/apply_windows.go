@@ -37,7 +37,7 @@ func LaunchApply(newExe, target, tag, releasedAt string) error {
 		return fmt.Errorf("获取当前程序路径失败：%w", err)
 	}
 	dir := filepath.Dir(newExe)
-	helper := filepath.Join(dir, fmt.Sprintf("ai-config-backup-updater-%d.exe", os.Getpid()))
+	helper := filepath.Join(dir, fmt.Sprintf("%s-updater-%d.exe", repoName, os.Getpid()))
 	if err := copyFile(self, helper); err != nil {
 		return fmt.Errorf("准备更新程序失败：%w", err)
 	}

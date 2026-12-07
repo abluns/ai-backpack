@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/abluns/ai-config-backup/internal/backup"
 )
 
 // skillsBackupPrefix 是覆盖前备份目录的前缀，与 skills 平级，不会被备份工具收集。
@@ -30,12 +32,12 @@ func BackupSkillsDir(ctx context.Context, home string) (string, error) {
 	}
 
 	parent := filepath.Dir(src)
-	dst := filepath.Join(parent, skillsBackupPrefix+time.Now().Format("20060102-150405"))
+	dst := filepath.Join(parent, skillsBackupPrefix+time.Now().Format(backup.StampLayout))
 	for i := 2; ; i++ {
 		if _, err := os.Stat(dst); os.IsNotExist(err) {
 			break
 		}
-		dst = filepath.Join(parent, skillsBackupPrefix+time.Now().Format("20060102-150405")+fmt.Sprintf("-%d", i))
+		dst = filepath.Join(parent, skillsBackupPrefix+time.Now().Format(backup.StampLayout)+fmt.Sprintf("-%d", i))
 	}
 
 	if err := copyTree(ctx, src, dst); err != nil {

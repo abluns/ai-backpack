@@ -38,14 +38,17 @@ type sourceMeta struct {
 // sources 是来源元信息，顺序即界面显示顺序。
 var sources = []sourceMeta{
 	{
-		id: "agents", title: "Agents 技能库", desc: ".agents/skills 技能实体源（唯一真身，各 IDE 里都是链接）",
-		parts: map[string]string{"agents.skills": "技能文件"},
+		id: "agents", title: "Skills 技能库", desc: ".agents/skills 技能实体源（唯一真身，各 IDE 里都是链接）",
+		parts: map[string]string{
+			partAgentsSkills: "技能文件",
+			"agents.assets":  "技能内的字体与图片（体积大，可取消勾选）",
+		},
 	},
 	{
-		id: "claude", title: "Claude Code", desc: "全局配置、自定义命令与项目记忆",
+		id: "claude", title: "Claude Code", desc: "全局配置、插件、自定义命令与项目记忆",
 		parts: map[string]string{
-			"claude.config":   "全局配置（CLAUDE.md、settings.json、.claude.json）",
-			"claude.commands": "自定义命令与输出样式",
+			"claude.config":   "全局配置（CLAUDE.md、settings.json、插件清单、钩子）",
+			"claude.commands": "自定义命令、代理与输出样式",
 			"claude.memory":   "项目记忆（projects/*/memory）",
 		},
 	},
@@ -63,7 +66,7 @@ var sources = []sourceMeta{
 	{
 		id: "opencode", title: "OpenCode", desc: "AGENTS.md、opencode.json 等配置与插件",
 		parts: map[string]string{
-			"opencode.config":  "配置",
+			"opencode.config":  "配置、代理、命令与主题",
 			"opencode.plugins": "插件",
 		},
 	},
@@ -98,7 +101,7 @@ var sources = []sourceMeta{
 		parts: map[string]string{"misc.global": "全局配置文件"},
 	},
 	{
-		id: "vscode", title: "VS Code", desc: "用户设置、快捷键、代码片段与 MCP 配置",
+		id: "vscode", title: "VS Code", desc: "用户设置、快捷键、代码片段与 MCP 配置（含 Insiders）",
 		parts: map[string]string{"vscode.config": "用户设置与片段"},
 	},
 	{
@@ -122,11 +125,11 @@ var sources = []sourceMeta{
 		parts: map[string]string{"kiro.config": "MCP 与规则"},
 	},
 	{
-		id: "pi", title: "Pi", desc: "MCP 配置（技能走 Agents 技能库）",
+		id: "pi", title: "Pi", desc: "MCP 配置（技能走 Skills 技能库）",
 		parts: map[string]string{"pi.config": "MCP 配置"},
 	},
 	{
-		id: "omp", title: "Oh My Pi", desc: "omp 全局配置、MCP、规则与自定义命令",
+		id: "omp", title: "Oh My Pi", desc: "omp 全局配置、MCP、规则、自定义命令与 profile",
 		parts: map[string]string{
 			"omp.config": "配置与 MCP",
 			"omp.rules":  "规则、命令与提示词",
@@ -189,9 +192,40 @@ func DiscoverSources(home string) []SourceInfo {
 				}
 			}
 		}
+		// 只靠记忆目录遍历收集的子项（claude.memory 等）没有显式规则，单独补上。
+		for _, pd := range memoryFallbackDirs {
+			if _, ok := m.parts[pd.part]; !ok || partListed(info.Parts, pd.part) {
+				continue
+			}
+			found := partFound(home, pd.part)
+			info.Parts = append(info.Parts, PartInfo{ID: pd.part, Title: m.parts[pd.part], Found: found})
+			if found {
+				info.Found = true
+			}
+		}
+		// 只有勾选意义、没有独立路径的子项（技能资源等），存在性跟随关联子项。
+		for _, ep := range extraParts {
+			if _, ok := m.parts[ep.part]; !ok || partListed(info.Parts, ep.part) {
+				continue
+			}
+			found := partFound(home, ep.from)
+			info.Parts = append(info.Parts, PartInfo{ID: ep.part, Title: m.parts[ep.part], Found: found})
+			if found {
+				info.Found = true
+			}
+		}
 		out = append(out, info)
 	}
 	return out
+}
+
+// extraParts 是没有独立路径、只有勾选意义的子项：存在性跟随 from 子项。
+// 例如「技能内的字体与图片」是否出现，取决于技能目录是否存在。
+var extraParts = []struct {
+	part string
+	from string
+}{
+	{"agents.assets", partAgentsSkills},
 }
 
 func partListed(parts []PartInfo, id string) bool {
@@ -232,6 +266,15 @@ func partFound(home, part string) bool {
 			continue
 		}
 		if _, err := os.Lstat(dir); err == nil {
+			return true
+		}
+	}
+	// 只靠记忆目录遍历收集的子项（如 claude.memory）没有显式规则，按父目录是否存在判断。
+	for _, pd := range memoryFallbackDirs {
+		if pd.part != part {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(home, filepath.FromSlash(pd.path))); err == nil {
 			return true
 		}
 	}

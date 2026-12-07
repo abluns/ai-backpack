@@ -22,12 +22,18 @@ import (
 // ErrCancelled 表示恢复被用户取消。返回的 Result 仍包含取消前已完成的计数。
 var ErrCancelled = errors.New("恢复已取消")
 
+// ccswitchTablesEntry 是快照里 CC Switch 配置表的导出文件。
+// 它由 ccswitch.Import 写回数据库，不能再当普通文件落到 ~/.cc-switch/ 下。
+const ccswitchTablesEntry = "cc-switch/config-tables.json"
+
 // Result 是恢复结果摘要。
 type Result struct {
 	Written      int
 	Overwritten  int
 	Skipped      int
 	Failed       int
+	MergedFiles  int // 做了键级合并的文件数（MCP 等）
+	MergedItems  int // 合并进已有文件的条目数（MCP 服务器个数）
 	Errors       []string
 	SkillsBackup string
 }
@@ -94,12 +100,14 @@ func Restore(ctx context.Context, zipData []byte, home string, onProgress func(d
 		}
 	}
 
-	// 待恢复条目不含 manifest.json 本身，进度分母与实际一致。
+	// 待恢复条目不含 manifest.json 本身与 CC Switch 配置表导出文件（后者由
+	// 下面的 ccswitch.Import 处理），进度分母与实际处理数一致。
 	entries := make([]backup.Entry, 0, len(manifest.Entries))
 	for _, e := range manifest.Entries {
-		if e.Path != "manifest.json" {
-			entries = append(entries, e)
+		if e.Path == "manifest.json" || e.Path == ccswitchTablesEntry {
+			continue
 		}
+		entries = append(entries, e)
 	}
 	for i, entry := range entries {
 		if ctx.Err() != nil {
@@ -119,7 +127,7 @@ func Restore(ctx context.Context, zipData []byte, home string, onProgress func(d
 	}
 
 	// CC Switch 配置表写回。
-	if data, err := readEntry(reader, "cc-switch/config-tables.json"); err == nil {
+	if data, err := readEntry(reader, ccswitchTablesEntry); err == nil {
 		dbPath := filepath.Join(home, ".cc-switch", "cc-switch.db")
 		if err := ccswitch.Import(dbPath, data); err != nil {
 			result.Failed++
@@ -156,6 +164,21 @@ func applyEntry(reader *zip.Reader, entry backup.Entry, home string, result *Res
 			return nil
 		}
 		if !isSkill {
+			// 同名不同内容：MCP 这类多工具共用的配置文件做键级合并（只增不改），
+			// 其余保持"本机优先"，一律不动。
+			if rule, ok := mergeRules[entry.Path]; ok {
+				added, mergeErr := mergeFile(target, existing, data, rule)
+				if mergeErr != nil {
+					return mergeErr
+				}
+				if added > 0 {
+					result.MergedFiles++
+					result.MergedItems += added
+				} else {
+					result.Skipped++
+				}
+				return nil
+			}
 			result.Skipped++
 			return nil
 		}

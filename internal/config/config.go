@@ -42,15 +42,26 @@ type Config struct {
 	AutoBackup      bool `json:"autoBackup,omitempty"`
 	AutoBackupHours int  `json:"autoBackupHours,omitempty"` // 0 视为 24
 
-	// KeepSnapshots 是云端快照保留份数（1-5，默认 1）。
-	// 每次备份上传成功后，超出份数的最旧云端快照会被删除；本地副本不受影响。
+	// KeepSnapshots 是快照保留份数（本地与云端共用，可选 1/3/5/10，默认 3）。
+	// 备份成功后，本地与云端各保留这么多份，超出部分从最旧的删起。
 	KeepSnapshots int `json:"keepSnapshots,omitempty"`
+
+	// LastFingerprint 是最近一次成功上传的快照内容指纹，LastBackupName 是它的文件名。
+	// 内容没变化时据此跳过打包上传，避免每天堆一份一模一样的快照。
+	LastFingerprint string `json:"lastFingerprint,omitempty"`
+	LastBackupName  string `json:"lastBackupName,omitempty"`
 
 	// InstalledRelease 记录最近一次成功安装的发行版 tag，InstalledReleaseAt 记录其发布时间。
 	// 同版本号重新发布时，用它判断是否已经安装过，避免反复提示同一个更新。
 	InstalledRelease   string `json:"installedRelease,omitempty"`
 	InstalledReleaseAt string `json:"installedReleaseAt,omitempty"`
 }
+
+// AppName 是工具名，同时用作数据目录名与云端快照目录的默认值。
+const AppName = "ai-config-backup"
+
+// TimeLayout 是配置里记录备份/恢复时间的格式，界面解析与写回都用它。
+const TimeLayout = "2006-01-02 15:04:05"
 
 // HomeDir 返回当前用户的主目录。
 func HomeDir() (string, error) {
@@ -68,7 +79,7 @@ func DataDir() (string, error) {
 		}
 		base = home
 	}
-	dir := filepath.Join(base, "ai-config-backup")
+	dir := filepath.Join(base, AppName)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -165,19 +176,22 @@ func Load() (*Config, error) {
 }
 
 // LoadOrCreate 读取配置，不存在时返回一份带默认值的配置。
-// 保留份数不足 1（旧配置里的「不限」）时按默认 1 份处理。
+// 保留份数与自动备份间隔都会归一到可选值，旧配置的任意值不会让下拉框显示空白。
 func LoadOrCreate() (*Config, error) {
 	cfg, err := Load()
 	if err == nil {
-		if cfg.KeepSnapshots < 1 {
-			cfg.KeepSnapshots = 1
-		}
+		cfg.KeepSnapshots = NormalizeKeep(cfg.KeepSnapshots)
+		cfg.AutoBackupHours = NormalizeAutoBackupHours(cfg.AutoBackupHours)
 		return cfg, nil
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
-	return &Config{Theme: "light", KeepSnapshots: 1}, nil
+	return &Config{
+		Theme:           "light",
+		KeepSnapshots:   DefaultKeepSnapshots,
+		AutoBackupHours: DefaultAutoBackupHours,
+	}, nil
 }
 
 // Save 写入配置，权限设为仅当前用户可读写。

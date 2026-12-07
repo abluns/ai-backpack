@@ -13,12 +13,23 @@ import (
 	"github.com/abluns/ai-config-backup/internal/crypto"
 )
 
+// 快照命名集中在这里：前缀与时间戳格式决定文件名，本地清理、云端列表、
+// 恢复列表都靠前缀识别自己的快照，改一处即可全链路生效。
+const (
+	// SnapshotPrefix 是快照文件名前缀。
+	SnapshotPrefix = "ai-config-"
+	// StampLayout 是生成文件名/目录名用的紧凑时间戳格式，字典序即时间序。
+	StampLayout = "20060102-150405"
+)
+
 // Snapshot 是打包结果。
 type Snapshot struct {
 	Data     []byte
 	Filename string
 	Files    int
 	Size     int64
+	// Fingerprint 是全部条目的内容指纹，用于判断"和上次相比有没有变化"。
+	Fingerprint string
 }
 
 // ExtraFile 是不在用户主目录、但需要放进快照的文件。
@@ -76,6 +87,33 @@ func BuildSelected(home, key string, selection map[string]bool, extras []ExtraFi
 	}
 
 	for _, f := range files {
+		// 部分文件（如 ~/.claude.json）需要先裁剪再入包：哈希和大小都按裁剪后的内容算，
+		// 与恢复时的校验一致。
+		if transform := transformFor(f.Snap); transform != nil {
+			raw, err := os.ReadFile(f.Abs)
+			if err != nil {
+				return nil, err
+			}
+			data, err := transform(raw)
+			if err != nil {
+				return nil, fmt.Errorf("处理 %s: %w", f.Abs, err)
+			}
+			manifest.Entries = append(manifest.Entries, Entry{
+				Path:   f.Snap,
+				Size:   int64(len(data)),
+				SHA256: hashBytes(data),
+			})
+			w, err := zw.Create(f.Snap)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := w.Write(data); err != nil {
+				return nil, err
+			}
+			total += int64(len(data))
+			continue
+		}
+
 		hash, size, err := FileHash(f.Abs)
 		if err != nil {
 			return nil, fmt.Errorf("计算校验值 %s: %w", f.Abs, err)
@@ -128,21 +166,29 @@ func BuildSelected(home, key string, selection map[string]bool, extras []ExtraFi
 	}
 
 	return &Snapshot{
-		Data:     data,
-		Filename: fmt.Sprintf("ai-config-%s%s", time.Now().Format("20060102-150405"), ext),
-		Files:    len(files) + len(extras),
-		Size:     total,
+		Data:        data,
+		Filename:    fmt.Sprintf("%s%s%s", SnapshotPrefix, time.Now().Format(StampLayout), ext),
+		Files:       len(files) + len(extras),
+		Size:        total,
+		Fingerprint: Fingerprint(manifest.Entries),
 	}, nil
 }
 
-// SaveBytes 把快照字节原子写入指定路径（先写临时文件再重命名），
-// 供恢复时把云端快照缓存到本地，本地与云端各留一份。
-func SaveBytes(path string, data []byte) error {
+// transformFor 返回某快照路径在写入前需要做的内容过滤；nil 表示原样写入。
+func transformFor(snapPath string) func([]byte) ([]byte, error) {
+	if snapPath == "claude.json" {
+		return sanitizeClaudeJSON
+	}
+	return nil
+}
+
+// WriteFileAtomic 先写临时文件再改名，避免写一半损坏原文件；目录不存在时自动创建。
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := os.WriteFile(tmp, data, perm); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -150,6 +196,12 @@ func SaveBytes(path string, data []byte) error {
 		return err
 	}
 	return nil
+}
+
+// SaveBytes 把快照字节原子写入指定路径，
+// 供恢复时把云端快照缓存到本地，本地与云端各留一份。
+func SaveBytes(path string, data []byte) error {
+	return WriteFileAtomic(path, data, 0o600)
 }
 
 // SaveLocal 把快照写入本地快照目录，返回完整路径。

@@ -217,3 +217,32 @@ func TestRestoreSkillsOverwrite(t *testing.T) {
 		}
 	}
 }
+
+// CC Switch 的配置表导出文件不是普通配置文件：恢复时只写回数据库，
+// 不能把明文 JSON 落到 ~/.cc-switch/ 下。
+func TestRestoreDoesNotWriteCCSwitchTablesFile(t *testing.T) {
+	oldHome := makeHome(t, map[string]string{
+		".claude/CLAUDE.md": "rules",
+	})
+	snap, err := backup.Build(oldHome, "", []backup.ExtraFile{
+		{Snap: "cc-switch/config-tables.json", Data: []byte(`{"version":1,"tables":[]}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	newHome := t.TempDir()
+	result, err := restore.Restore(context.Background(), snap.Data, newHome, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Failed > 0 {
+		t.Fatalf("失败: %v", result.Errors)
+	}
+	if _, err := os.Stat(filepath.Join(newHome, ".cc-switch", "config-tables.json")); !os.IsNotExist(err) {
+		t.Fatalf("配置表导出文件被当成普通文件写盘: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(newHome, ".claude", "CLAUDE.md")); err != nil {
+		t.Fatalf("普通配置未恢复: %v", err)
+	}
+}

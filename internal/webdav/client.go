@@ -25,14 +25,28 @@ type Client struct {
 	transport *http.Transport
 }
 
+// 超时参数集中在这里：都是针对慢速网盘的宽限值，调整只改这一处。
+const (
+	// responseHeaderTimeout 兜住“连上了但不回响应”。
+	responseHeaderTimeout = 60 * time.Second
+	// tlsHandshakeTimeout 是 TLS 握手超时。
+	tlsHandshakeTimeout = 20 * time.Second
+	// idleConnTimeout 是空闲连接回收时间。
+	idleConnTimeout = 90 * time.Second
+	// uploadStall 是上传时读响应的停滞上限，超时判定为失败。
+	uploadStall = 60 * time.Second
+	// downloadStall 是下载时读数据的停滞上限，超时判定为失败。
+	downloadStall = 60 * time.Second
+)
+
 // New 创建客户端。baseURL 为完整 WebDAV 地址，如 https://dav.example.com/dav/。
 // 不设整体 Timeout：慢速网盘上几 MB 的快照可能要十几分钟，整体超时会让恢复必然失败。
 // 用 ResponseHeaderTimeout 兜住“连上了但不回响应”，下载停滞由 DownloadContext 的看门狗处理。
 func New(baseURL, username, password string) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = 60 * time.Second
-	transport.TLSHandshakeTimeout = 20 * time.Second
-	transport.IdleConnTimeout = 90 * time.Second
+	transport.ResponseHeaderTimeout = responseHeaderTimeout
+	transport.TLSHandshakeTimeout = tlsHandshakeTimeout
+	transport.IdleConnTimeout = idleConnTimeout
 	return &Client{
 		baseURL:   strings.TrimRight(baseURL, "/") + "/",
 		username:  username,
@@ -113,9 +127,6 @@ func (c *Client) MkdirAll(remoteDir string) error {
 func (c *Client) Upload(remotePath string, data []byte) error {
 	return c.UploadContextProgress(context.Background(), remotePath, data, nil)
 }
-
-// uploadStall 是上传停滞判定：连续这么久没有写出任何字节就中止。
-const uploadStall = 60 * time.Second
 
 // UploadContextProgress 上传数据到远端路径，ctx 取消时中止请求；
 // progress 回调 (已发送字节, 总字节)，可为 nil。连续 uploadStall 没有进展视为停滞并中止。
@@ -210,10 +221,6 @@ func (c *Client) Delete(remotePath string) error {
 func (c *Client) Download(remotePath string) ([]byte, error) {
 	return c.DownloadContext(context.Background(), remotePath)
 }
-
-// downloadStall 是下载停滞判定：连续这么久没有收到任何字节就中止。
-// 慢速但仍在传输的连接不受影响（每收到数据就重置计时）。
-const downloadStall = 60 * time.Second
 
 // DownloadContext 下载远端文件，ctx 取消时立即中止请求。
 func (c *Client) DownloadContext(ctx context.Context, remotePath string) ([]byte, error) {

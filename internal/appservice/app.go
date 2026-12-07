@@ -22,6 +22,11 @@ import (
 // App 是暴露给界面的服务。
 type App struct{}
 
+const (
+	// defaultRemoteDir 是未配置时云端快照目录的默认值。
+	defaultRemoteDir = config.AppName
+)
+
 // NewApp 创建服务实例。
 func NewApp() *App { return &App{} }
 
@@ -112,6 +117,8 @@ type BackupResult struct {
 	Files    int    `json:"files"`
 	Size     string `json:"size"`
 	Local    string `json:"local"`
+	// Skipped 表示内容与最近一次成功上传的快照一致，本次没有打包也没有上传。
+	Skipped bool `json:"skipped,omitempty"`
 }
 
 // ValidateRemote 校验 WebDAV 配置是否完整。
@@ -195,13 +202,16 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 	}
 
 	var extras []backup.ExtraFile
+	// CC Switch 的配置表同样受「备份内容」勾选控制，取消勾选时不导出、不上传。
 	dbPath := filepath.Join(home, ".cc-switch", "cc-switch.db")
-	if _, err := os.Stat(dbPath); err == nil {
-		data, err := ccswitch.Export(dbPath)
-		if err != nil {
-			return nil, fmt.Errorf("导出 CC Switch 配置: %w", err)
+	if backup.Selected(cfg.Sources, "ccswitch.config") {
+		if _, err := os.Stat(dbPath); err == nil {
+			data, err := ccswitch.Export(dbPath)
+			if err != nil {
+				return nil, fmt.Errorf("导出 CC Switch 配置: %w", err)
+			}
+			extras = append(extras, backup.ExtraFile{Snap: "cc-switch/config-tables.json", Data: data})
 		}
-		extras = append(extras, backup.ExtraFile{Snap: "cc-switch/config-tables.json", Data: data})
 	}
 
 	snap, err := backup.BuildSelected(home, cfg.EncryptionKey, cfg.Sources, extras)
@@ -211,15 +221,32 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
+	// 内容与上次成功上传的快照一致时不再打包上传，避免自动备份天天堆一份相同的快照。
+	// 只有能确认云端仍存有那份快照时才跳过，否则照常上传（例如用户删了云端快照）。
+	if ShouldSkipBackup(cfg, snap.Fingerprint) {
+		if remoteHas(client, remoteDirOf(cfg), cfg.LastBackupName) {
+			cfg.LastBackup = time.Now().Format(config.TimeLayout)
+			if err := config.Save(cfg); err != nil {
+				return nil, err
+			}
+			return &BackupResult{
+				Filename: cfg.LastBackupName,
+				Files:    snap.Files,
+				Size:     formatSize(int64(len(snap.Data))),
+				Local:    "",
+				Skipped:  true,
+			}, nil
+		}
+	}
+
 	local, err := backup.SaveLocal(snap)
 	if err != nil {
 		return nil, err
 	}
+	PruneLocalSnapshots(cfg.KeepSnapshots, snap.Filename)
 
-	remoteDir := cfg.Remote.RootDir
-	if remoteDir == "" {
-		remoteDir = "ai-config-backup"
-	}
+	remoteDir := remoteDirOf(cfg)
 	if err := client.MkdirAll(remoteDir); err != nil {
 		return nil, fmt.Errorf("创建远端目录: %w", err)
 	}
@@ -233,7 +260,9 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 		pruneRemoteSnapshots(client, remoteDir, cfg.KeepSnapshots)
 	}
 
-	cfg.LastBackup = time.Now().Format("2006-01-02 15:04:05")
+	cfg.LastBackup = time.Now().Format(config.TimeLayout)
+	cfg.LastFingerprint = snap.Fingerprint
+	cfg.LastBackupName = snap.Filename
 	if err := config.Save(cfg); err != nil {
 		return nil, err
 	}
@@ -246,15 +275,74 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 	}, nil
 }
 
-// pruneRemoteSnapshots 按 keep 份保留云端快照，删除更早的。keep 上限 5。
+// remoteDirOf 返回云端根目录，未配置时用默认值。
+func remoteDirOf(cfg *config.Config) string {
+	if dir := cfg.Remote.RootDir; dir != "" {
+		return dir
+	}
+	return defaultRemoteDir
+}
+
+// ShouldSkipBackup 报告本次内容是否与上次成功上传的一致（可直接跳过打包与上传）。
+// 只比内容指纹与快照名；云端是否还存有那份快照由调用方再确认。
+func ShouldSkipBackup(cfg *config.Config, fingerprint string) bool {
+	return fingerprint != "" && cfg.LastFingerprint == fingerprint && cfg.LastBackupName != ""
+}
+
+// remoteHas 检查云端是否仍存在指定快照。列表失败按"不存在"处理，宁可多传一份。
+func remoteHas(client *webdav.Client, remoteDir, name string) bool {
+	files, err := client.List(remoteDir)
+	if err != nil {
+		return false
+	}
+	for _, f := range files {
+		if f.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// PruneLocalSnapshots 按保留份数清理最旧的本地快照（与云端共用同一个份数）。
+// 快照名以时间戳命名，字典序即时间序；清理失败静默忽略。
+func PruneLocalSnapshots(keep int, justSaved string) {
+	if keep < 1 {
+		return
+	}
+	keep = config.NormalizeKeep(keep)
+	dir, err := config.SnapshotsDir()
+	if err != nil {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), backup.SnapshotPrefix) {
+			names = append(names, e.Name())
+		}
+	}
+	if len(names) <= keep {
+		return
+	}
+	sort.Strings(names)
+	for _, name := range names[:len(names)-keep] {
+		if name == justSaved {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, name))
+	}
+}
+
+// pruneRemoteSnapshots 按 keep 份保留云端快照，删除更早的（份数与本地共用）。
 // 快照名以时间戳命名，字典序即时间序；清理失败静默忽略，不影响备份。
 func pruneRemoteSnapshots(client *webdav.Client, remoteDir string, keep int) {
 	if keep < 1 {
 		return
 	}
-	if keep > 5 {
-		keep = 5
-	}
+	keep = config.NormalizeKeep(keep)
 	files, err := client.List(remoteDir)
 	if err != nil {
 		return
@@ -291,17 +379,14 @@ func (a *App) ListRemoteSnapshots() ([]RemoteSnapshot, error) {
 		return nil, fmt.Errorf("请先填写 WebDAV 服务器地址")
 	}
 	client := NewClient(cfg)
-	remoteDir := cfg.Remote.RootDir
-	if remoteDir == "" {
-		remoteDir = "ai-config-backup"
-	}
+	remoteDir := remoteDirOf(cfg)
 	files, err := client.List(remoteDir)
 	if err != nil {
 		return nil, err
 	}
 	var out []RemoteSnapshot
 	for _, f := range files {
-		if !strings.HasPrefix(f.Name, "ai-config-") {
+		if !strings.HasPrefix(f.Name, backup.SnapshotPrefix) {
 			continue
 		}
 		out = append(out, RemoteSnapshot{Name: f.Name, Size: formatSize(f.Size), LastModified: f.LastModified})
@@ -316,6 +401,8 @@ type RestoreResult struct {
 	Overwritten  int      `json:"overwritten"`
 	Skipped      int      `json:"skipped"`
 	Failed       int      `json:"failed"`
+	MergedFiles  int      `json:"mergedFiles"`
+	MergedItems  int      `json:"mergedItems"`
 	Errors       []string `json:"errors"`
 	SkillsBackup string   `json:"skillsBackup"`
 }
@@ -398,10 +485,7 @@ func (a *App) PeekRemote(ctx context.Context, name string, onDownload func(done,
 	}
 
 	client := NewClient(cfg)
-	remoteDir := cfg.Remote.RootDir
-	if remoteDir == "" {
-		remoteDir = "ai-config-backup"
-	}
+	remoteDir := remoteDirOf(cfg)
 	data, err := client.DownloadContextProgress(ctx, remoteDir+"/"+name, onDownload)
 	if err != nil {
 		return nil, nil, err
@@ -437,10 +521,7 @@ func (a *App) RestoreFromRemote(ctx context.Context, name string, onProgress fun
 		return nil, err
 	}
 	client := NewClient(cfg)
-	remoteDir := cfg.Remote.RootDir
-	if remoteDir == "" {
-		remoteDir = "ai-config-backup"
-	}
+	remoteDir := remoteDirOf(cfg)
 	data, err := client.DownloadContext(ctx, remoteDir+"/"+name)
 	if err != nil {
 		return nil, err
@@ -484,14 +565,15 @@ func (a *App) applySnapshot(ctx context.Context, data []byte, key string, onProg
 	if err == nil {
 		cfg, cfgErr := config.LoadOrCreate()
 		if cfgErr == nil {
-			cfg.LastRestore = time.Now().Format("2006-01-02 15:04:05")
+			cfg.LastRestore = time.Now().Format(config.TimeLayout)
 			_ = config.Save(cfg)
 		}
 	}
 	return &RestoreResult{
 		Written: r.Written, Overwritten: r.Overwritten,
-		Skipped: r.Skipped, Failed: r.Failed, Errors: r.Errors,
-		SkillsBackup: r.SkillsBackup,
+		Skipped: r.Skipped, Failed: r.Failed,
+		MergedFiles: r.MergedFiles, MergedItems: r.MergedItems,
+		Errors: r.Errors, SkillsBackup: r.SkillsBackup,
 	}, err
 }
 
@@ -507,7 +589,7 @@ func (a *App) ListLocalSnapshots() ([]string, error) {
 	}
 	var out []string
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasPrefix(e.Name(), "ai-config-") {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), backup.SnapshotPrefix) {
 			out = append(out, e.Name())
 		}
 	}
@@ -531,7 +613,7 @@ func ValidSnapshotName(name string) bool {
 	if filepath.Base(name) != name {
 		return false
 	}
-	if !strings.HasPrefix(name, "ai-config-") {
+	if !strings.HasPrefix(name, backup.SnapshotPrefix) {
 		return false
 	}
 	return strings.HasSuffix(name, ".zip") || strings.HasSuffix(name, ".zip.enc")
@@ -570,10 +652,7 @@ func (a *App) DeleteSnapshot(name string) (*DeleteResult, error) {
 		return result, nil
 	}
 	client := NewClient(cfg)
-	remoteDir := cfg.Remote.RootDir
-	if remoteDir == "" {
-		remoteDir = "ai-config-backup"
-	}
+	remoteDir := remoteDirOf(cfg)
 	if err := client.Delete(remoteDir + "/" + name); err != nil {
 		result.Remote = "failed"
 		result.Errors = append(result.Errors, "云端删除失败: "+err.Error())

@@ -49,21 +49,70 @@ func TestKeepSnapshotsDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadOrCreate: %v", err)
 	}
-	if cfg.KeepSnapshots != 1 {
-		t.Fatalf("默认保留份数 = %d, 期望 1", cfg.KeepSnapshots)
+	if cfg.KeepSnapshots != config.DefaultKeepSnapshots {
+		t.Fatalf("默认保留份数 = %d, 期望 %d", cfg.KeepSnapshots, config.DefaultKeepSnapshots)
 	}
 
-	// 旧配置里的 0（原「不限」）读回后应归一到 1 份。
-	cfg.KeepSnapshots = 0
-	if err := config.Save(cfg); err != nil {
-		t.Fatalf("Save: %v", err)
+	// 本地与云端共用一个份数：旧配置里的 0（原「不限」）归一为默认值，
+	// 旧版的分档值（2 份、4 份）分别归到 3 份、5 份。
+	cases := map[int]int{0: config.DefaultKeepSnapshots, -1: config.DefaultKeepSnapshots, 2: 3, 4: 5, 6: 10, 99: 10, 1: 1}
+	for in, want := range cases {
+		cfg.KeepSnapshots = in
+		if err := config.Save(cfg); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		got, err := config.LoadOrCreate()
+		if err != nil {
+			t.Fatalf("LoadOrCreate: %v", err)
+		}
+		if got.KeepSnapshots != want {
+			t.Fatalf("旧配置 %d 归一为 %d, 期望 %d", in, got.KeepSnapshots, want)
+		}
 	}
-	got, err := config.LoadOrCreate()
+}
+
+// 自动备份间隔同样归一到 1/3/6/12/24/72 小时，旧配置的任意值都能落档。
+func TestAutoBackupHoursNormalized(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", home)
+
+	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		t.Fatalf("LoadOrCreate: %v", err)
 	}
-	if got.KeepSnapshots != 1 {
-		t.Fatalf("旧配置归一的保留份数 = %d, 期望 1", got.KeepSnapshots)
+	if cfg.AutoBackupHours != config.DefaultAutoBackupHours {
+		t.Fatalf("默认间隔 = %d, 期望 %d", cfg.AutoBackupHours, config.DefaultAutoBackupHours)
+	}
+
+	cases := map[int]int{0: config.DefaultAutoBackupHours, -1: config.DefaultAutoBackupHours, 2: 3, 5: 6, 13: 24, 48: 72, 100: 72, 1: 1}
+	for in, want := range cases {
+		cfg.AutoBackupHours = in
+		if err := config.Save(cfg); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		got, err := config.LoadOrCreate()
+		if err != nil {
+			t.Fatalf("LoadOrCreate: %v", err)
+		}
+		if got.AutoBackupHours != want {
+			t.Fatalf("旧配置 %d 归一为 %d, 期望 %d", in, got.AutoBackupHours, want)
+		}
+	}
+}
+
+// 下拉文案与解析必须互逆，界面选中什么就存什么。
+func TestChoiceRoundTrip(t *testing.T) {
+	for _, v := range config.KeepChoices {
+		if got := config.ParseKeep(config.KeepLabel(v)); got != v {
+			t.Fatalf("份数 %d 往返成 %d", v, got)
+		}
+	}
+	for _, h := range config.AutoBackupHourChoices {
+		if got := config.ParseAutoBackupHours(config.AutoBackupHoursLabel(h)); got != h {
+			t.Fatalf("间隔 %d 小时往返成 %d", h, got)
+		}
 	}
 }
 

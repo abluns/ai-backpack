@@ -46,20 +46,61 @@ var excludedNames = map[string]bool{
 var excludedFiles = map[string]bool{
 	"history.jsonl":    true,
 	"stats-cache.json": true,
+	// 会话索引：指向已被排除的会话 .jsonl，换机后无用，还会带出项目路径与首个提问。
+	"sessions-index.json": true,
+	// 插件市场目录缓存，几百 KB 的纯缓存。
+	"plugin-catalog-cache.json": true,
+}
+
+// assetExts 是技能目录里的纯资源文件后缀。技能需要它们离线可用，
+// 但它们占技能体积的绝大部分，允许用户单独跳过。
+var assetExts = map[string]bool{
+	".ttf": true, ".otf": true, ".woff": true, ".woff2": true, ".eot": true,
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
+}
+
+// junkSuffixes 是编辑器/工具留下的临时与备份文件后缀，任何位置都不备份。
+// 例：config.json.bak、settings.json.old、opencode.json.tmp、CLAUDE.md~
+var junkSuffixes = []string{
+	".bak", ".bak1", ".bak2", ".old", ".orig", ".tmp", ".swp", ".swo", ".part", "~",
+}
+
+// isJunkFile 判断文件是否是备份/临时残留，这类文件不属于配置。
+func isJunkFile(name string) bool {
+	lower := strings.ToLower(name)
+	for _, suf := range junkSuffixes {
+		if strings.HasSuffix(lower, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+// partAgentsSkills 是技能实体子项 ID，collect 与 sources 共用同一个值。
+const partAgentsSkills = "agents.skills"
+
+// skipSkillAsset 报告技能目录里的素材文件是否该跳过：未勾选「技能素材」时不收。
+func skipSkillAsset(skipAssets bool, part, name string) bool {
+	return skipAssets && part == partAgentsSkills && assetExts[strings.ToLower(filepath.Ext(name))]
 }
 
 // rules 是显式白名单。src 相对用户主目录，dst 是快照内路径，part 是所属备份子项。
 var rules = []sourceRule{
-	{src: ".agents/skills", dst: "agents/skills", recursive: true, part: "agents.skills"},
+	{src: ".agents/skills", dst: "agents/skills", recursive: true, part: partAgentsSkills},
 
 	{src: ".claude/CLAUDE.md", dst: "claude/CLAUDE.md", part: "claude.config"},
 	{src: ".claude/settings.json", dst: "claude/settings.json", part: "claude.config"},
 	// settings.json-aiping / -longcat 等按服务商留存的多套配置。
 	{src: ".claude", dst: "claude", prefix: "settings.json", part: "claude.config"},
+	{src: ".claude/settings.local.json", dst: "claude/settings.local.json", part: "claude.config"},
 	{src: ".claude/config.json", dst: "claude/config.json", part: "claude.config"},
+	// 插件清单很小，但决定恢复后能直接看到装了哪些插件（插件实体需重新下载）。
+	{src: ".claude/plugins/installed_plugins.json", dst: "claude/plugins/installed_plugins.json", part: "claude.config"},
+	{src: ".claude/plugins/known_marketplaces.json", dst: "claude/plugins/known_marketplaces.json", part: "claude.config"},
+	{src: ".claude/hooks", dst: "claude/hooks", recursive: true, part: "claude.config"},
+	{src: ".claude/agents", dst: "claude/agents", recursive: true, part: "claude.commands"},
 	{src: ".claude/commands", dst: "claude/commands", recursive: true, part: "claude.commands"},
 	{src: ".claude/output-styles", dst: "claude/output-styles", recursive: true, part: "claude.commands"},
-	{src: ".claude/projects", dst: "claude/projects", recursive: true, part: "claude.memory"},
 
 	{src: ".codex/AGENTS.md", dst: "codex/AGENTS.md", part: "codex.config"},
 	{src: ".codex/config.toml", dst: "codex/config.toml", part: "codex.config"},
@@ -70,13 +111,16 @@ var rules = []sourceRule{
 
 	{src: ".config/opencode/AGENTS.md", dst: "opencode/AGENTS.md", part: "opencode.config"},
 	{src: ".config/opencode/opencode.json", dst: "opencode/opencode.json", part: "opencode.config"},
+	{src: ".config/opencode/opencode.jsonc", dst: "opencode/opencode.jsonc", part: "opencode.config"},
 	{src: ".config/opencode/cli.json", dst: "opencode/cli.json", part: "opencode.config"},
 	{src: ".config/opencode/service.json", dst: "opencode/service.json", part: "opencode.config"},
+	{src: ".config/opencode/agents", dst: "opencode/agents", recursive: true, part: "opencode.config"},
+	{src: ".config/opencode/commands", dst: "opencode/commands", recursive: true, part: "opencode.config"},
+	{src: ".config/opencode/themes", dst: "opencode/themes", recursive: true, part: "opencode.config"},
 	{src: ".config/opencode/plugins", dst: "opencode/plugins", recursive: true, part: "opencode.plugins"},
 
 	{src: ".zcode/AGENTS.md", dst: "zcode/AGENTS.md", part: "zcode.config"},
 	{src: ".zcode/cli/config.json", dst: "zcode/cli/config.json", part: "zcode.config"},
-	{src: ".zcode/cli/memories", dst: "zcode/cli/memories", recursive: true, part: "zcode.memory"},
 
 	{src: ".workbuddy/mcp.json", dst: "workbuddy/mcp.json", part: "workbuddy.config"},
 	{src: ".workbuddy/SOUL.md", dst: "workbuddy/SOUL.md", part: "workbuddy.memory"},
@@ -102,6 +146,15 @@ var rules = []sourceRule{
 	{src: "AppData/Roaming/Code/User/keybindings.json", dst: "vscode/keybindings.json", part: "vscode.config"},
 	{src: "AppData/Roaming/Code/User/mcp.json", dst: "vscode/mcp.json", part: "vscode.config"},
 	{src: "AppData/Roaming/Code/User/snippets", dst: "vscode/snippets", recursive: true, part: "vscode.config"},
+
+	// VS Code Insiders 是独立安装，用户目录与稳定版分开。
+	{src: "AppData/Roaming/Code - Insiders/User/settings.json", dst: "vscode-insiders/settings.json", part: "vscode.config"},
+	{src: "AppData/Roaming/Code - Insiders/User/keybindings.json", dst: "vscode-insiders/keybindings.json", part: "vscode.config"},
+	{src: "AppData/Roaming/Code - Insiders/User/mcp.json", dst: "vscode-insiders/mcp.json", part: "vscode.config"},
+	{src: "AppData/Roaming/Code - Insiders/User/snippets", dst: "vscode-insiders/snippets", recursive: true, part: "vscode.config"},
+
+	// Claude Desktop（桌面版）的 MCP 配置与 Claude Code 是两套文件。
+	{src: "AppData/Roaming/Claude/claude_desktop_config.json", dst: "claude-desktop/claude_desktop_config.json", part: "claude.config"},
 
 	{src: ".cursor/mcp.json", dst: "cursor/mcp.json", part: "cursor.config"},
 	{src: ".cursor/cli-config.json", dst: "cursor/cli-config.json", part: "cursor.config"},
@@ -134,6 +187,8 @@ var rules = []sourceRule{
 	{src: ".omp/agent/tools", dst: "omp/tools", recursive: true, part: "omp.rules"},
 	{src: ".omp/agent/agents", dst: "omp/agents", recursive: true, part: "omp.rules"},
 	{src: ".omp/agent/extensions", dst: "omp/extensions", recursive: true, part: "omp.config"},
+	// omp 的 profile 是独立目录（~/.omp/profiles/<名>/agent），与默认 profile 分开。
+	{src: ".omp/profiles", dst: "omp-profiles", recursive: true, part: "omp.config"},
 
 	{src: ".dsh/.credentials.yaml", dst: "dsh/credentials.yaml", part: "dsh.config"},
 	{src: ".dsh/profiles", dst: "dsh/profiles", recursive: true, part: "dsh.config"},
@@ -159,6 +214,8 @@ func Collect(home string) ([]CollectedFile, error) {
 func CollectSelected(home string, selection map[string]bool) ([]CollectedFile, error) {
 	var out []CollectedFile
 	seen := make(map[string]bool)
+	// 技能内的字体/图片体积最大，未勾选「技能资源」时跳过。
+	skipAssets := !selected(selection, "agents.assets")
 
 	for _, rule := range rules {
 		if !selected(selection, rule.part) {
@@ -182,7 +239,7 @@ func CollectSelected(home string, selection map[string]bool) ([]CollectedFile, e
 				return nil, err
 			}
 			for _, e := range entries {
-				if e.IsDir() || !strings.HasPrefix(e.Name(), rule.prefix) {
+				if e.IsDir() || !strings.HasPrefix(e.Name(), rule.prefix) || isJunkFile(e.Name()) {
 					continue
 				}
 				snap := rule.dst + "/" + e.Name()
@@ -222,7 +279,7 @@ func CollectSelected(home string, selection map[string]bool) ([]CollectedFile, e
 				}
 				return nil
 			}
-			if excludedFiles[name] || strings.HasSuffix(name, ".db") ||
+			if excludedFiles[name] || isJunkFile(name) || strings.HasSuffix(name, ".db") ||
 				strings.HasSuffix(name, ".db-wal") || strings.HasSuffix(name, ".db-shm") ||
 				strings.HasSuffix(name, ".jsonl") {
 				return nil
@@ -231,6 +288,9 @@ func CollectSelected(home string, selection map[string]bool) ([]CollectedFile, e
 				return nil
 			}
 			if !rule.recursive && !memoryNames[name] {
+				return nil
+			}
+			if skipSkillAsset(skipAssets, rule.part, name) {
 				return nil
 			}
 
@@ -297,7 +357,7 @@ func collectPersonalDirs(home string, selection map[string]bool, seen map[string
 				return nil
 			}
 			name := d.Name()
-			if excludedFiles[name] || strings.HasSuffix(name, ".db") {
+			if excludedFiles[name] || isJunkFile(name) || strings.HasSuffix(name, ".db") {
 				return nil
 			}
 			rel, err := filepath.Rel(dir, path)
@@ -318,19 +378,25 @@ func collectPersonalDirs(home string, selection map[string]bool, seen map[string
 	return out, nil
 }
 
-// collectMemoryFallback 在白名单涉及的父目录树下补入记忆类文件。
+// memoryFallbackDirs 是只靠"记忆目录遍历"补充文件的父目录及其所属子项。
+// 这些目录下只收 memory/、memories/ 目录内容与记忆类文件名，不收会话记录等状态文件。
+var memoryFallbackDirs = []struct {
+	path string
+	part string
+}{
+	{".claude/projects", "claude.memory"},
+	{".zcode/cli/memories", "zcode.memory"},
+	{".agents/skills", partAgentsSkills},
+}
+
+// collectMemoryFallback 在白名单涉及的父目录树下补入记忆类文件：
+// 任意层级的记忆类文件名（MEMORY.md 等），以及 memory/、memories/ 目录下的全部文件。
+// 只认这两类，避免把会话记录、todo、统计缓存这类非配置带进快照。
 // 每个父目录归属一个 part，随选择过滤。
 func collectMemoryFallback(home string, selection map[string]bool, seen map[string]bool) ([]CollectedFile, error) {
 	var out []CollectedFile
-	parentDirs := []struct {
-		path string
-		part string
-	}{
-		{".claude/projects", "claude.memory"},
-		{".zcode/cli/memories", "zcode.memory"},
-		{".agents/skills", "agents.skills"},
-	}
-	for _, pd := range parentDirs {
+	skipAssets := !selected(selection, "agents.assets")
+	for _, pd := range memoryFallbackDirs {
 		if !selected(selection, pd.part) {
 			continue
 		}
@@ -354,7 +420,13 @@ func collectMemoryFallback(home string, selection map[string]bool, seen map[stri
 				}
 				return nil
 			}
-			if !memoryNames[d.Name()] {
+			if excludedFiles[d.Name()] || isJunkFile(d.Name()) || strings.HasSuffix(d.Name(), ".jsonl") {
+				return nil
+			}
+			if !memoryNames[d.Name()] && !inMemoryDir(root, path) {
+				return nil
+			}
+			if skipSkillAsset(skipAssets, pd.part, d.Name()) {
 				return nil
 			}
 			snap, err := snapshotPath(home, path)
@@ -372,4 +444,18 @@ func collectMemoryFallback(home string, selection map[string]bool, seen map[stri
 		}
 	}
 	return out, nil
+}
+
+// inMemoryDir 报告 path 是否位于 root 之下某个 memory/ | memories/ 目录内。
+func inMemoryDir(root, path string) bool {
+	rel, err := filepath.Rel(root, filepath.Dir(path))
+	if err != nil {
+		return false
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if seg == "memory" || seg == "memories" {
+			return true
+		}
+	}
+	return false
 }

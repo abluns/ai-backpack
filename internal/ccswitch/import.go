@@ -83,6 +83,11 @@ func writeTable(tx *sql.Tx, table *TableData) error {
 	}
 	stmt := fmt.Sprintf("INSERT OR REPLACE INTO %s (%s) VALUES (%s)",
 		quoteIdent(table.Name), cols, strings.Join(placeholders, ", "))
+	if stableKeyTables[table.Name] {
+		// 稳定主键的表：目标机已有该行时保留本机值，只补缺失。
+		stmt = fmt.Sprintf("INSERT OR IGNORE INTO %s (%s) VALUES (%s)",
+			quoteIdent(table.Name), cols, strings.Join(placeholders, ", "))
+	}
 	prepared, err := tx.Prepare(stmt)
 	if err != nil {
 		return err

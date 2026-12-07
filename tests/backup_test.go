@@ -175,6 +175,12 @@ func TestLocalPathMapping(t *testing.T) {
 	if _, ok := backup.LocalPath(home, "../evil"); ok {
 		t.Fatal("越界路径未被拒绝")
 	}
+	// 快照里出现白名单之外的前缀时，不能落到主目录的任意位置。
+	for _, snap := range []string{".ssh/authorized_keys", "AppData/Local/x", "unknown/file"} {
+		if got, ok := backup.LocalPath(home, snap); ok {
+			t.Fatalf("未知前缀 %s 未被拒绝，映射到 %q", snap, got)
+		}
+	}
 }
 
 func TestCollectSelected(t *testing.T) {
@@ -272,6 +278,16 @@ func TestDiscoverSources(t *testing.T) {
 	for _, p := range cl.Parts {
 		if !p.Found {
 			t.Errorf("claude part %s 应检测到", p.ID)
+		}
+	}
+	// 技能资源子项跟随技能目录出现，且可单独取消勾选。
+	ag := byID["agents"]
+	if len(ag.Parts) != 2 {
+		t.Fatalf("agents parts = %d, 期望 2（技能文件 + 技能资源）", len(ag.Parts))
+	}
+	for _, p := range ag.Parts {
+		if p.ID == "agents.assets" && !p.Found {
+			t.Error("技能资源子项应随技能目录出现")
 		}
 	}
 }

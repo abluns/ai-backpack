@@ -8,12 +8,13 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 ## 功能
 
-- **备份内容可选**：「来源 → 子项」两级勾选，默认全选，支持三态全选与逐项展开，选择会持久化。
+- **备份内容可选**：「来源 → 子项」两级勾选，默认全选，支持三态全选与逐项展开，选择会持久化；技能内的字体与图片可单独跳过。
 - **WebDAV 上传**：内置坚果云、Koofr、InfiniCLOUD、pCloud（美国 / 欧洲）预设，也可自填地址接入自建 NAS / 其他 WebDAV；IP 或域名、带不带端口、http 与 https 均可，自签名证书可忽略校验。
 - **本地副本**：每份快照上传成功后再存一份到本机，云端不可达时仍能恢复。
+- **内容未变则跳过**：与上次成功上传的快照内容一致时不重新打包上传，只更新备份时间。
 - **可选加密**：填写加密密钥后，快照以 AES-256-GCM 整体加密（PBKDF2-SHA256 派生），文件名带 `.enc`。
 - **自动备份**：软件运行期间按 1 / 3 / 6 / 12 / 24 / 72 小时间隔执行，任务冲突时自动跳过。
-- **保留份数**：云端保留 1–5 份（默认 1），上传成功后自动清理更旧的云端快照，本地副本不受影响。
+- **保留份数**：本地与云端共用同一个份数（1 / 3 / 5 / 10 份，默认 3），备份成功后两侧各清理更旧的快照；不可达的一侧不受影响。
 - **恢复**：列表合并展示本地与云端快照；下载、写回都有进度，可随时取消；云端快照会缓存到本地，二次恢复不再重复下载。
 - **自动更新**：从 GitCode 发行版检查新版本，支持同版本新构建提示；下载后校验 SHA256，通过后由辅助进程覆盖 exe 并重启。
 
@@ -31,32 +32,31 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 | 来源 | 备份内容 |
 | --- | --- |
-| Agents 技能库 | `.agents/skills` 技能实体源（其他 IDE 里通常是链接） |
-| Claude Code | 全局配置、自定义命令、项目记忆 |
+| Skills 技能库 | `.agents/skills` 技能实体源（其他 IDE 里通常是链接） |
+| Claude Code | 全局配置、插件清单、钩子、自定义命令与项目记忆 |
 | Codex | `AGENTS.md`、`config.toml`、登录凭证 |
 | Hermes | `config.yaml`、`memories/` |
-| OpenCode | 配置与插件 |
+| OpenCode | 配置、代理、命令、主题与插件 |
 | ZCode | CLI 配置与记忆 |
 | WorkBuddy | MCP 配置、`SOUL.md` / `MEMORY.md` 与个人目录 |
 | Copilot | `config.json` 与 MCP 配置 |
 | CodeBuddy | MCP 配置 |
-| CC Switch | `settings.json` 与账号映射（不含会话数据库） |
+| CC Switch | `settings.json` 与账号映射（不含会话数据库；表数据按配置表导出） |
 | 全局工具 | `.mcp.json`、`.gitconfig`、`.npmrc` |
-| VS Code | 用户设置、快捷键、代码片段、MCP 配置 |
+| VS Code | 用户设置、快捷键、代码片段、MCP 配置（含 Insiders） |
+| Claude Desktop | `claude_desktop_config.json`（桌面版 MCP） |
 | Cursor | MCP 配置与 Cursor CLI 配置 |
 | Windsurf | MCP 配置 |
 | Gemini | `settings.json` 与 `GEMINI.md` |
 | Qwen Code | `settings.json` 与 `QWEN.md` |
 | Kiro | MCP 配置与 steering 规则 |
-| Pi | MCP 配置（技能走 Agents 技能库） |
-| Oh My Pi | 全局配置、MCP、规则与自定义命令 |
+| Pi | MCP 配置（技能走 Skills 技能库） |
+| Oh My Pi | 全局配置、MCP、规则、自定义命令与 profile |
 | DSH Harness | profiles 配置与登录凭证 |
 
-恢复按文件级合并：
+`.bak`、`.old`、`.orig`、`.tmp`、`.swp`、`~` 结尾的备份与临时残留文件在任何位置都不会进入快照；`settings.json-aiping` 这类按服务商留存的配置是有效配置，照常备份。
 
-- 技能文件内容不同会覆盖，覆盖前先把整个 `~/.agents/skills` 备份一份。
-- 其他文件只补缺失，本机已存在且内容不同的不覆盖。
-- CC Switch 的 SQLite 数据库按主键 `INSERT OR REPLACE` 合并，不删除库里其他数据，不碰日志表。
+恢复按文件级合并：技能内容不同会覆盖，覆盖前先把整个 `~/.agents/skills` 备份一份；MCP 配置按键级合并，只补入本机没有的服务器，同名服务器保留本机设置；其他文件只补缺失，已存在的本机内容不会被旧快照覆盖。快照内出现白名单之外的路径前缀时直接拒绝，不会写到主目录的其他位置。
 
 ## 数据位置
 
@@ -83,33 +83,6 @@ python build.py --check      # 只做检查与测试，不产出二进制
 - `ai-config-backup.exe.sha256`：自动更新用的校验文件
 
 测试统一放在 `tests/`，运行 `go test ./...`。
-
-## 图标
-
-- `assets/logo.png`：唯一图片母版，运行时 `SetIcon` 与侧边栏、关于页共用。
-- `assets/icon.ico`：10 个尺寸（16–256）的多分辨率图标。
-- `rsrc_windows_amd64.syso`：由 ICO 生成的 PE 资源，决定 Explorer 里 exe 的文件图标。
-
-换图标时覆盖 `assets/logo.png`，然后重新生成并构建：
-
-```powershell
-python tools/make_icon.py    # 需要 Pillow；同时调用 rsrc 重出 syso
-python build.py
-```
-
-## 发布与自动更新
-
-「关于」页会从 GitCode 发行版检查更新：
-
-- API：`https://api.gitcode.com/api/v5/repos/abluns/ai-config-backup/releases/latest?type=latest`
-- 只有版本号更大，或同版本但有新构建时才提示。
-- 优先使用 GitCode 为附件记录的 `sha256` digest，没有时回退到 `.sha256` 附件；两者都没有则拒绝更新。
-
-发布新版本：
-
-1. `python build.py <版本号>`，版本号会写入 exe。
-2. 在 GitCode 创建 tag 为 `v<版本号>` 的发行版。
-3. 上传 `bin/ai-config-backup.exe`；建议同时上传 `bin/ai-config-backup.exe.sha256` 作为兜底。
 
 ## 项目结构
 

@@ -2,6 +2,7 @@ package tests
 
 import (
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -103,6 +104,85 @@ func TestExportImportRoundTrip(t *testing.T) {
 	}
 	if skill != "code-review" {
 		t.Fatalf("skills.name = %q", skill)
+	}
+}
+
+// 稳定主键的表（settings 等）在目标机已有同键行时必须保留本机值，不能回退成旧快照内容。
+func TestImportKeepsStableKeyRows(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "source.db")
+	dst := filepath.Join(dir, "target.db")
+	createTestDB(t, src)
+
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO settings VALUES ('theme','old-snapshot')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	data, err := ccswitch.Export(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	db, err = sql.Open("sqlite", "file:"+filepath.ToSlash(dst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO settings VALUES ('theme','new-local')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	if err := ccswitch.Import(dst, data); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+
+	db, err = sql.Open("sqlite", "file:"+filepath.ToSlash(dst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var value string
+	if err := db.QueryRow(`SELECT value FROM settings WHERE key='theme'`).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	if value != "new-local" {
+		t.Fatalf("稳定主键行被旧快照覆盖: %q", value)
+	}
+	// 目标机缺的表仍应建表并补入数据。
+	var name string
+	if err := db.QueryRow(`SELECT name FROM providers WHERE id='p1'`).Scan(&name); err != nil {
+		t.Fatalf("providers 未写回: %v", err)
+	}
+}
+
+// 使用统计不是配置，不进入导出结果。
+func TestExportSkipsUsageRollups(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "source.db")
+	createTestDB(t, src)
+
+	data, err := ccswitch.Export(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Tables []struct{ Name string } `json:"tables"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range out.Tables {
+		if table.Name == "usage_daily_rollups" {
+			t.Fatal("使用统计表不应被导出")
+		}
 	}
 }
 

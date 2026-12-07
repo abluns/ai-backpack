@@ -25,6 +25,14 @@ func Export(dbPath string) ([]byte, error) {
 
 	data := &ExportData{Version: ExportVersion, Tables: []TableData{}}
 	for _, name := range configTables {
+		// CC Switch 版本不同，表可能不存在：跳过而不是让整次备份失败。
+		exists, err := tableExists(db, name)
+		if err != nil {
+			return nil, fmt.Errorf("检查表 %s: %w", name, err)
+		}
+		if !exists {
+			continue
+		}
 		table, err := readTable(db, name)
 		if err != nil {
 			return nil, fmt.Errorf("读取表 %s: %w", name, err)
@@ -32,6 +40,15 @@ func Export(dbPath string) ([]byte, error) {
 		data.Tables = append(data.Tables, *table)
 	}
 	return json.MarshalIndent(data, "", "  ")
+}
+
+// tableExists 报告数据库里是否有这张表。
+func tableExists(db *sql.DB, name string) (bool, error) {
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", name).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 func readTable(db *sql.DB, name string) (*TableData, error) {

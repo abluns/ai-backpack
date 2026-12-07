@@ -2,7 +2,8 @@
 // 日志类表一律不导出、不备份。
 package ccswitch
 
-// configTables 是需要备份的 10 张配置表，按导出顺序排列。
+// configTables 是需要备份的配置表，按导出顺序排列。
+// 使用统计（usage_daily_rollups）不在此列：它不是配置，换机后带过去只会污染统计。
 var configTables = []string{
 	"providers",
 	"prompts",
@@ -13,7 +14,15 @@ var configTables = []string{
 	"provider_endpoints",
 	"proxy_config",
 	"skill_repos",
-	"usage_daily_rollups",
+}
+
+// stableKeyTables 的主键在不同设备上稳定（不是随机 ID）。恢复时只补缺失的行，
+// 不覆盖目标机已有的行，避免用旧快照回退新机器上更新的设置或价格。
+var stableKeyTables = map[string]bool{
+	"settings":      true,
+	"model_pricing": true,
+	"skill_repos":   true,
+	"proxy_config":  true,
 }
 
 // TableData 是一张表的全部行及建表语句。每行为按 Columns 顺序排列的值。
@@ -35,16 +44,15 @@ const ExportVersion = 1
 
 // primaryKeys 定义各表的 upsert 主键，用于恢复时定位行。
 var primaryKeys = map[string][]string{
-	"providers":           {"id", "app_type"},
-	"prompts":             {"id", "app_type"},
-	"skills":              {"id"},
-	"mcp_servers":         {"id"},
-	"settings":            {"key"},
-	"model_pricing":       {"model_id"},
-	"provider_endpoints":  {"id"},
-	"proxy_config":        {"app_type"},
-	"skill_repos":         {"owner", "name"},
-	"usage_daily_rollups": {"date", "app_type", "provider_id", "model", "request_model", "pricing_model"},
+	"providers":          {"id", "app_type"},
+	"prompts":            {"id", "app_type"},
+	"skills":             {"id"},
+	"mcp_servers":        {"id"},
+	"settings":           {"key"},
+	"model_pricing":      {"model_id"},
+	"provider_endpoints": {"id"},
+	"proxy_config":       {"app_type"},
+	"skill_repos":        {"owner", "name"},
 }
 
 // PrimaryKeys 返回表的主键列名。
