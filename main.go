@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -45,8 +46,8 @@ var (
 	keepOptions     = config.KeepOptions()
 )
 
-// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.6 覆盖。
-var appVersion = "0.2.6"
+// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.7 覆盖。
+var appVersion = "0.2.7"
 
 const (
 	developerName = "abluns"
@@ -69,6 +70,10 @@ const (
 
 	// updateCheckTimeout 是检查更新接口的超时；超时只影响「关于」页的状态文字。
 	updateCheckTimeout = 20 * time.Second
+
+	// updateCheckCooldown 是手动检查更新的冷却时间。
+	// 冷却闸只拦手动点击，避免连续点击刷爆 GitCode 接口被限流。
+	updateCheckCooldown = 60 * time.Second
 
 	// manualBackupOverdue 是未开自动备份时的逾期阈值：超过 7 天没备份就在首页提醒。
 	manualBackupOverdue = 7 * 24 * time.Hour
@@ -181,6 +186,8 @@ type app struct {
 	updateErr       string
 	latestRelease   *update.Release
 	updateAvailable bool
+	// updateCooldownUntil 是手动检查更新的冷却截止时间；冷却期内点击只提示，不发请求。
+	updateCooldownUntil time.Time
 
 	askUpdate        bool
 	updateDlgOpen    bool
@@ -1751,10 +1758,19 @@ func closeButton(c *ui.Context, label, tooltip string, fn func()) {
 }
 
 // checkUpdate 查询 GitCode 最新发行版。manual 为 true 时把失败结果也弹框告知。
+// 手动点击受 updateCheckCooldown 冷却闸约束，冷却期内只提示、不发请求。
 // 网络请求在后台 goroutine，结果经 win.Update 回主线程。
 func (a *app) checkUpdate(manual bool) {
 	if a.updateChecking || a.win == nil {
 		return
+	}
+	if manual {
+		if wait := time.Until(a.updateCooldownUntil); wait > 0 {
+			a.toast(fmt.Sprintf("检查更新过于频繁，请 %d 秒后再试。", int(math.Ceil(wait.Seconds()))))
+			a.win.Invalidate()
+			return
+		}
+		a.updateCooldownUntil = time.Now().Add(updateCheckCooldown)
 	}
 	a.updateChecking = true
 	a.updateErr = ""
