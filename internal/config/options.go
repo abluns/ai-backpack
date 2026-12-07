@@ -27,7 +27,6 @@ func KeepLabel(n int) string { return choiceLabel(KeepChoices, n, "份") }
 func ParseKeep(s string) int { return parseChoice(s, KeepChoices, DefaultKeepSnapshots) }
 
 // NormalizeKeep 把任意份数归一到可选值，0 与负数视为默认值。
-// 旧配置里的 2 份、4 份会归到 3 份、5 份。
 func NormalizeKeep(n int) int { return normalizeChoice(n, KeepChoices, DefaultKeepSnapshots) }
 
 // AutoBackupHourOptions 返回自动备份间隔的下拉文案，如 "24 小时"。

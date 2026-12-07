@@ -53,8 +53,8 @@ func TestKeepSnapshotsDefault(t *testing.T) {
 		t.Fatalf("默认保留份数 = %d, 期望 %d", cfg.KeepSnapshots, config.DefaultKeepSnapshots)
 	}
 
-	// 本地与云端共用一个份数：旧配置里的 0（原「不限」）归一为默认值，
-	// 旧版的分档值（2 份、4 份）分别归到 3 份、5 份。
+	// 本地与云端共用一个份数：0 与负数归一为默认值，非可选档位取最接近的更大一档，
+	// 超出上限取上限。
 	cases := map[int]int{0: config.DefaultKeepSnapshots, -1: config.DefaultKeepSnapshots, 2: 3, 4: 5, 6: 10, 99: 10, 1: 1}
 	for in, want := range cases {
 		cfg.KeepSnapshots = in
@@ -66,12 +66,12 @@ func TestKeepSnapshotsDefault(t *testing.T) {
 			t.Fatalf("LoadOrCreate: %v", err)
 		}
 		if got.KeepSnapshots != want {
-			t.Fatalf("旧配置 %d 归一为 %d, 期望 %d", in, got.KeepSnapshots, want)
+			t.Fatalf("输入 %d 归一为 %d, 期望 %d", in, got.KeepSnapshots, want)
 		}
 	}
 }
 
-// 自动备份间隔同样归一到 1/3/6/12/24/72 小时，旧配置的任意值都能落档。
+// 自动备份间隔同样归一到 1/3/6/12/24/72 小时，存量配置的任意值都能落档。
 func TestAutoBackupHoursNormalized(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -97,7 +97,7 @@ func TestAutoBackupHoursNormalized(t *testing.T) {
 			t.Fatalf("LoadOrCreate: %v", err)
 		}
 		if got.AutoBackupHours != want {
-			t.Fatalf("旧配置 %d 归一为 %d, 期望 %d", in, got.AutoBackupHours, want)
+			t.Fatalf("输入 %d 归一为 %d, 期望 %d", in, got.AutoBackupHours, want)
 		}
 	}
 }

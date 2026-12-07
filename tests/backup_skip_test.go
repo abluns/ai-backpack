@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -37,7 +38,7 @@ func newSkipTestServer(t *testing.T) *httptest.Server {
 			var b strings.Builder
 			b.WriteString(`<?xml version="1.0"?><D:multistatus xmlns:D="DAV:">`)
 			for _, p := range files {
-				b.WriteString(`<D:response><D:href>` + p + `</D:href><D:propstat><D:prop><D:getcontentlength>1</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`)
+				fmt.Fprintf(&b, `<D:response><D:href>%s</D:href><D:propstat><D:prop><D:getcontentlength>1</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`, p)
 			}
 			b.WriteString(`</D:multistatus>`)
 			w.Header().Set("Content-Type", "application/xml")

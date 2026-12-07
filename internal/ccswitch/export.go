@@ -74,6 +74,9 @@ func readTable(db *sql.DB, name string) (*TableData, error) {
 		cols = append(cols, colName)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if len(cols) == 0 {
 		return nil, fmt.Errorf("表 %s 无列或不存在", name)
 	}

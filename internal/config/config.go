@@ -126,7 +126,7 @@ func Load() (*Config, error) {
 }
 
 // LoadOrCreate 读取配置，不存在时返回一份带默认值的配置。
-// 保留份数与自动备份间隔都会归一到可选值，旧配置的任意值不会让下拉框显示空白。
+// 保留份数与自动备份间隔都会归一到可选值，任意值不会让下拉框显示空白。
 func LoadOrCreate() (*Config, error) {
 	cfg, err := Load()
 	if err == nil {

@@ -96,7 +96,7 @@ internal/crypto            快照 AES-256-GCM 加解密
 internal/ccswitch          CC Switch SQLite 导出与合并
 internal/webdav            WebDAV 客户端（进度、超时、证书校验开关与 404 处理）
 internal/update            GitCode 版本检查、下载校验与覆盖重启
-internal/config            配置读写与旧数据迁移
+internal/config            配置读写与下拉选项归一
 assets/                    图标母版与 ICO
 tools/make_icon.py         图标生成脚本
 tests/                     单元测试
