@@ -46,8 +46,8 @@ var (
 	keepOptions     = config.KeepOptions()
 )
 
-// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.3.0 覆盖。
-var appVersion = "0.3.0"
+// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.3.1 覆盖。
+var appVersion = "0.3.1"
 
 const (
 	developerName = "abluns"

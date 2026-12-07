@@ -156,20 +156,40 @@ var rules = []sourceRule{
 	// Claude Desktop（桌面版）的 MCP 配置与 Claude Code 是两套文件。
 	{src: "AppData/Roaming/Claude/claude_desktop_config.json", dst: "claude-desktop/claude_desktop_config.json", part: "claude.config"},
 
-	{src: ".cursor/mcp.json", dst: "cursor/mcp.json", part: "cursor.config"},
-	{src: ".cursor/cli-config.json", dst: "cursor/cli-config.json", part: "cursor.config"},
-
-	{src: ".codeium/windsurf/mcp_config.json", dst: "windsurf/mcp_config.json", part: "windsurf.config"},
-	{src: ".windsurf/mcp_config.json", dst: "windsurf-legacy/mcp_config.json", part: "windsurf.config"},
+	// Grok Build TUI（原 Cursor CLI，2026-12 更名）：用户级配置在 ~/.grok/，技能走 Skills 技能库。
+	{src: ".grok/config.toml", dst: "grok/config.toml", part: "grok.config"},
+	{src: ".grok/rules", dst: "grok/rules", recursive: true, part: "grok.config"},
+	{src: ".grok/workflows", dst: "grok/workflows", recursive: true, part: "grok.config"},
+	{src: ".grok/hooks", dst: "grok/hooks", recursive: true, part: "grok.config"},
+	{src: ".grok/agents", dst: "grok/agents", recursive: true, part: "grok.config"},
+	{src: ".grok/personas", dst: "grok/personas", recursive: true, part: "grok.config"},
+	{src: ".grok/roles", dst: "grok/roles", recursive: true, part: "grok.config"},
+	{src: ".grok/lsp.json", dst: "grok/lsp.json", part: "grok.config"},
+	{src: ".grok/sandbox.toml", dst: "grok/sandbox.toml", part: "grok.config"},
 
 	{src: ".gemini/settings.json", dst: "gemini/settings.json", part: "gemini.config"},
 	{src: ".gemini/GEMINI.md", dst: "gemini/GEMINI.md", part: "gemini.config"},
 
+	// Antigravity 与 Gemini CLI 共用 ~/.gemini/ 但文件互不重叠；
+	// 会话与缓存（history/、antigravity/、cache/、state.json）不属于配置，不收。
+	{src: ".gemini/antigravity-cli/settings.json", dst: "antigravity/antigravity-cli/settings.json", part: "agy.config"},
+	{src: ".gemini/antigravity-cli/keybindings.json", dst: "antigravity/antigravity-cli/keybindings.json", part: "agy.config"},
+	{src: ".gemini/config/config.json", dst: "antigravity/config/config.json", part: "agy.config"},
+	{src: ".gemini/config/trustedFolders.json", dst: "antigravity/config/trustedFolders.json", part: "agy.config"},
+	{src: ".gemini/config/mcp_config.json", dst: "antigravity/config/mcp_config.json", part: "agy.config"},
+	{src: ".gemini/config/hooks.json", dst: "antigravity/config/hooks.json", part: "agy.config"},
+	{src: ".gemini/config/rules", dst: "antigravity/config/rules", recursive: true, part: "agy.config"},
+	{src: ".gemini/config/skills", dst: "antigravity/config/skills", recursive: true, part: "agy.config"},
+	{src: ".gemini/oauth_creds.json", dst: "antigravity/oauth_creds.json", part: "agy.config"},
+
 	{src: ".qwen/settings.json", dst: "qwen/settings.json", part: "qwen.config"},
 	{src: ".qwen/QWEN.md", dst: "qwen/QWEN.md", part: "qwen.config"},
 
-	{src: ".kiro/settings/mcp.json", dst: "kiro/mcp.json", part: "kiro.config"},
-	{src: ".kiro/steering", dst: "kiro/steering", recursive: true, part: "kiro.config"},
+	// OpenClaw：全局配置、凭据与 Agent 专属配置；会话 *.jsonl 与 logs 由全局排除规则跳过。
+	{src: ".openclaw/openclaw.json", dst: "openclaw/openclaw.json", part: "openclaw.config"},
+	{src: ".openclaw/credentials", dst: "openclaw/credentials", recursive: true, part: "openclaw.config"},
+	{src: ".openclaw/agents", dst: "openclaw/agents", recursive: true, part: "openclaw.config"},
+	{src: ".openclaw/skills", dst: "openclaw/skills", recursive: true, part: "openclaw.config"},
 
 	{src: ".pi/agent/mcp.json", dst: "pi/mcp.json", part: "pi.config"},
 

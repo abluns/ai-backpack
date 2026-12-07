@@ -130,13 +130,11 @@ func LocalPath(home, snapPath string) (string, bool) {
 	}
 	switch parts[0] {
 	case "agents", "claude", "codex", "hermes", "workbuddy", "copilot", "codebuddy", "zcode", "cc-switch",
-		"cursor", "gemini", "qwen":
+		"grok", "gemini", "qwen", "openclaw":
 		parts[0] = "." + parts[0]
-	case "kiro":
-		if len(parts) == 2 && parts[1] == "mcp.json" {
-			return filepath.Join(home, ".kiro", "settings", "mcp.json"), true
-		}
-		parts[0] = ".kiro"
+	case "antigravity":
+		// Antigravity 的配置都落在 ~/.gemini/ 下（与 Gemini CLI 共目录）。
+		return filepath.Join(home, ".gemini", filepath.Join(parts[1:]...)), true
 	case "pi":
 		return filepath.Join(home, ".pi", "agent", filepath.Join(parts[1:]...)), true
 	case "omp":
@@ -148,10 +146,6 @@ func LocalPath(home, snapPath string) (string, bool) {
 			return filepath.Join(home, ".dsh", ".credentials.yaml"), true
 		}
 		parts[0] = ".dsh"
-	case "windsurf-legacy":
-		parts[0] = ".windsurf"
-	case "windsurf":
-		return filepath.Join(home, ".codeium", filepath.Join(parts...)), true
 	case "opencode", "git":
 		return filepath.Join(home, ".config", filepath.Join(parts...)), true
 	case "zed":

@@ -105,24 +105,24 @@ var sources = []sourceMeta{
 		parts: map[string]string{"vscode.config": "用户设置与片段"},
 	},
 	{
-		id: "cursor", title: "Cursor", desc: "MCP 配置与 Cursor CLI 配置",
-		parts: map[string]string{"cursor.config": "MCP 与 CLI 配置"},
+		id: "grok", title: "Grok Build", desc: "TUI 配置、规则与命令（原 Cursor CLI）",
+		parts: map[string]string{"grok.config": "配置、规则与命令"},
 	},
 	{
-		id: "windsurf", title: "Windsurf", desc: "MCP 配置",
-		parts: map[string]string{"windsurf.config": "MCP 配置"},
-	},
-	{
-		id: "gemini", title: "Gemini", desc: "settings.json 与 GEMINI.md",
+		id: "gemini", title: "Gemini CLI", desc: "settings.json 与 GEMINI.md",
 		parts: map[string]string{"gemini.config": "配置与记忆"},
+	},
+	{
+		id: "agy", title: "Antigravity", desc: "~/.gemini 下 CLI 配置、全局 MCP、规则与凭据",
+		parts: map[string]string{"agy.config": "配置与凭据"},
 	},
 	{
 		id: "qwen", title: "Qwen Code", desc: "settings.json 与 QWEN.md",
 		parts: map[string]string{"qwen.config": "配置与记忆"},
 	},
 	{
-		id: "kiro", title: "Kiro", desc: "MCP 配置与 steering 规则",
-		parts: map[string]string{"kiro.config": "MCP 与规则"},
+		id: "openclaw", title: "OpenClaw", desc: "全局配置、凭据、Agent 配置与技能",
+		parts: map[string]string{"openclaw.config": "配置与凭据"},
 	},
 	{
 		id: "pi", title: "Pi", desc: "MCP 配置（技能走 Skills 技能库）",

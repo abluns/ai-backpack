@@ -31,10 +31,6 @@ var mergeRules = map[string]mergeRule{
 	"codebuddy/mcp.json":                        {jsonPaths: []string{"mcpServers"}},
 	"workbuddy/mcp.json":                        {jsonPaths: []string{"mcpServers"}},
 	"pi/mcp.json":                               {jsonPaths: []string{"mcpServers"}},
-	"cursor/mcp.json":                           {jsonPaths: []string{"mcpServers"}},
-	"kiro/mcp.json":                             {jsonPaths: []string{"mcpServers"}},
-	"windsurf/mcp_config.json":                  {jsonPaths: []string{"mcpServers"}},
-	"windsurf-legacy/mcp_config.json":           {jsonPaths: []string{"mcpServers"}},
 	"gemini/settings.json":                      {jsonPaths: []string{"mcpServers"}},
 	"qwen/settings.json":                        {jsonPaths: []string{"mcpServers"}},
 	// VS Code 用 servers 字段名。
@@ -43,8 +39,9 @@ var mergeRules = map[string]mergeRule{
 	// OpenCode 用 mcp 字段名。
 	"opencode/opencode.json":  {jsonPaths: []string{"mcp"}},
 	"opencode/opencode.jsonc": {jsonPaths: []string{"mcp"}},
-	// Codex 的 MCP 全部在 TOML 的 [mcp_servers.x] 表里。
+	// Codex 与 Grok Build TUI 的 MCP 都在 TOML 的 [mcp_servers.x] 表里。
 	"codex/config.toml": {tomlMCP: true},
+	"grok/config.toml":  {tomlMCP: true},
 }
 
 // mergeFile 把 incoming 合并进已存在的文件 existing，返回新增的条目数。

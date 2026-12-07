@@ -143,18 +143,19 @@ func TestBuildEncrypted(t *testing.T) {
 func TestLocalPathMapping(t *testing.T) {
 	home := `C:\Users\NewUser`
 	cases := map[string]string{
-		"agents/skills/tdd/SKILL.md":      filepath.Join(home, ".agents", "skills", "tdd", "SKILL.md"),
-		"claude/CLAUDE.md":                filepath.Join(home, ".claude", "CLAUDE.md"),
-		"opencode/opencode.json":          filepath.Join(home, ".config", "opencode", "opencode.json"),
-		"mcp.json":                        filepath.Join(home, ".mcp.json"),
-		"cc-switch/settings.json":         filepath.Join(home, ".cc-switch", "settings.json"),
-		"workbuddy/personal/MEMORY.md":    filepath.Join(home, ".workbuddy", "personal", "MEMORY.md"),
-		"cursor/mcp.json":                 filepath.Join(home, ".cursor", "mcp.json"),
-		"windsurf/mcp_config.json":        filepath.Join(home, ".codeium", "windsurf", "mcp_config.json"),
-		"windsurf-legacy/mcp_config.json": filepath.Join(home, ".windsurf", "mcp_config.json"),
-		"gemini/settings.json":            filepath.Join(home, ".gemini", "settings.json"),
-		"qwen/QWEN.md":                    filepath.Join(home, ".qwen", "QWEN.md"),
-		"kiro/steering/product.md":        filepath.Join(home, ".kiro", "steering", "product.md"),
+		"agents/skills/tdd/SKILL.md":   filepath.Join(home, ".agents", "skills", "tdd", "SKILL.md"),
+		"claude/CLAUDE.md":             filepath.Join(home, ".claude", "CLAUDE.md"),
+		"opencode/opencode.json":       filepath.Join(home, ".config", "opencode", "opencode.json"),
+		"mcp.json":                     filepath.Join(home, ".mcp.json"),
+		"cc-switch/settings.json":      filepath.Join(home, ".cc-switch", "settings.json"),
+		"workbuddy/personal/MEMORY.md": filepath.Join(home, ".workbuddy", "personal", "MEMORY.md"),
+		"grok/config.toml":             filepath.Join(home, ".grok", "config.toml"),
+		"gemini/settings.json":         filepath.Join(home, ".gemini", "settings.json"),
+		"qwen/QWEN.md":                 filepath.Join(home, ".qwen", "QWEN.md"),
+		"openclaw/openclaw.json":       filepath.Join(home, ".openclaw", "openclaw.json"),
+		// Antigravity 的配置落在 ~/.gemini/ 下（与 Gemini CLI 共目录）。
+		"antigravity/config/mcp_config.json":        filepath.Join(home, ".gemini", "config", "mcp_config.json"),
+		"antigravity/antigravity-cli/settings.json": filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"),
 		// Zed 已不再备份，但旧快照里的 zed/ 仍应还原到原位置。
 		"zed/settings.json":      filepath.Join(home, ".config", "zed", "settings.json"),
 		"pi/mcp.json":            filepath.Join(home, ".pi", "agent", "mcp.json"),
@@ -295,12 +296,12 @@ func TestDiscoverSources(t *testing.T) {
 func TestCommonIDESources(t *testing.T) {
 	home := t.TempDir()
 	files := map[string]string{
-		".cursor/mcp.json":                           `{}`,
-		".codeium/windsurf/mcp_config.json":          `{}`,
+		".grok/config.toml":                          "model = \"grok-4.7\"\n",
+		".openclaw/openclaw.json":                    `{}`,
 		".gemini/settings.json":                      `{}`,
+		".gemini/antigravity-cli/settings.json":      `{}`,
+		".gemini/config/mcp_config.json":             `{}`,
 		".qwen/settings.json":                        `{}`,
-		".kiro/settings/mcp.json":                    `{}`,
-		".kiro/steering/product.md":                  "steering",
 		".pi/agent/mcp.json":                         `{}`,
 		".omp/agent/config.yml":                      "model: x\n",
 		".omp/agent/mcp.json":                        `{}`,
@@ -325,7 +326,7 @@ func TestCommonIDESources(t *testing.T) {
 	for _, s := range infos {
 		byID[s.ID] = s
 	}
-	for _, id := range []string{"cursor", "windsurf", "gemini", "qwen", "kiro", "pi", "omp", "dsh", "vscode"} {
+	for _, id := range []string{"grok", "openclaw", "gemini", "agy", "qwen", "pi", "omp", "dsh", "vscode"} {
 		s, ok := byID[id]
 		if !ok {
 			t.Fatalf("缺少来源 %s", id)
@@ -347,12 +348,12 @@ func TestCommonIDESources(t *testing.T) {
 		got[f.Snap] = true
 	}
 	want := []string{
-		"cursor/mcp.json",
-		"windsurf/mcp_config.json",
+		"grok/config.toml",
+		"openclaw/openclaw.json",
 		"gemini/settings.json",
+		"antigravity/antigravity-cli/settings.json",
+		"antigravity/config/mcp_config.json",
 		"qwen/settings.json",
-		"kiro/mcp.json",
-		"kiro/steering/product.md",
 		"omp/config.yml",
 		"omp/mcp.json",
 		"omp/commands/review.md",

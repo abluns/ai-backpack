@@ -45,11 +45,11 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 | 全局工具 | `.mcp.json`、`.gitconfig`、`.npmrc` |
 | VS Code | 用户设置、快捷键、代码片段、MCP 配置（含 Insiders） |
 | Claude Desktop | `claude_desktop_config.json`（桌面版 MCP） |
-| Cursor | MCP 配置与 Cursor CLI 配置 |
-| Windsurf | MCP 配置 |
-| Gemini | `settings.json` 与 `GEMINI.md` |
+| Grok Build | TUI 配置（config.toml）、规则、工作流、钩子与命令（原 Cursor CLI） |
+| Gemini CLI | `settings.json` 与 `GEMINI.md` |
+| Antigravity | CLI 与全局配置（`~/.gemini/antigravity-cli/`、`~/.gemini/config/`）、全局 MCP 与凭据 |
 | Qwen Code | `settings.json` 与 `QWEN.md` |
-| Kiro | MCP 配置与 steering 规则 |
+| OpenClaw | 全局配置、凭据、Agent 配置与技能 |
 | Pi | MCP 配置（技能走 Skills 技能库） |
 | Oh My Pi | 全局配置、MCP、规则、自定义命令与 profile |
 | DSH Harness | profiles 配置与登录凭证 |
@@ -71,7 +71,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 ```powershell
 python build.py              # 版本号取自 main.go 的 appVersion
-python build.py 0.3.0        # 指定版本号
+python build.py 0.3.1        # 指定版本号
 python build.py --fix        # 先 gofmt / goimports 再构建
 python build.py --skip-tests # 跳过单元测试
 python build.py --check      # 只做检查与测试，不产出二进制
