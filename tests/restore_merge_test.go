@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/restore"
+	"github.com/abluns/ai-backpack/internal/restore"
 )
 
 // 已有 MCP 配置的机器：只补入缺失的服务器，本机已有的服务器保持原样。

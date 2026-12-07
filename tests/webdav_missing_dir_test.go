@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/webdav"
+	"github.com/abluns/ai-backpack/internal/webdav"
 )
 
 // 新换的网盘上目标目录还不存在时，PROPFIND 返回 404 应视为空列表而非错误。
@@ -16,7 +16,7 @@ func TestListMissingDirIsEmpty(t *testing.T) {
 	defer srv.Close()
 
 	c := webdav.New(srv.URL, "u", "p")
-	files, err := c.List("ai-config-backup")
+	files, err := c.List("ai-backpack")
 	if err != nil {
 		t.Fatalf("目录不存在时应返回空列表，实际错误: %v", err)
 	}

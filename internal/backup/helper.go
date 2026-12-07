@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"io"
 
-	"github.com/abluns/ai-config-backup/internal/config"
+	"github.com/abluns/ai-backpack/internal/config"
 )
 
 // hashBytes 计算字节数据的 SHA-256 十六进制表示。

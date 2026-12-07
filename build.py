@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ai-config-backup 一键构建。
+"""ai-backpack 一键构建。
 
 用法：
     python build.py                # 版本号取自 main.go 的 appVersion
@@ -34,16 +34,35 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 BIN_DIR = ROOT / "bin"
 
-APP_NAME = "ai-config-backup"
-BINARY = APP_NAME + (".exe" if platform.system() == "Windows" else "")
-GO_MODULE = "github.com/abluns/ai-config-backup"
+APP_NAME_FALLBACK = "ai-backpack"
+DISPLAY_NAME_FALLBACK = "AI 背包"
 
 # 版本号只接受 主.次.修订（可带 -后缀，如 0.3.0-rc1），与发行 tag v<版本> 对齐。
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
 MAIN_GO_VERSION_RE = re.compile(r'var\s+appVersion\s*=\s*"([^"]*)"')
 
+# 产品名的唯一源头在 internal/config/config.go，运行时读取，读不到退回内置值。
+CONFIG_GO_NAME_RE = re.compile(r'const\s+AppName\s*=\s*"([^"]*)"')
+CONFIG_GO_DISPLAY_RE = re.compile(r'const\s+DisplayName\s*=\s*"([^"]*)"')
+
+
+def read_go_const(rel_path, pattern, fallback):
+    """从 Go 源码读取字符串常量，读不到时退回内置值。"""
+    try:
+        text = (ROOT / rel_path).read_text(encoding="utf-8")
+    except OSError:
+        return fallback
+    match = pattern.search(text)
+    return match.group(1) if match else fallback
+
+
+APP_NAME = read_go_const("internal/config/config.go", CONFIG_GO_NAME_RE, APP_NAME_FALLBACK)
+DISPLAY_NAME = read_go_const("internal/config/config.go", CONFIG_GO_DISPLAY_RE, DISPLAY_NAME_FALLBACK)
+BINARY = APP_NAME + (".exe" if platform.system() == "Windows" else "")
+GO_MODULE = "github.com/abluns/ai-backpack"
+
 # 从 main.go 读取默认版本，避免版本号散落在两个地方。
-DEFAULT_VERSION = "0.2.5"
+DEFAULT_VERSION = "0.3.0"
 
 STEP_TOTAL = 6
 
@@ -121,12 +140,7 @@ def parse_args(argv):
 
 def read_default_version():
     """从 main.go 的 appVersion 取得默认版本，读不到时退回内置值。"""
-    try:
-        text = (ROOT / "main.go").read_text(encoding="utf-8")
-    except OSError:
-        return DEFAULT_VERSION
-    match = MAIN_GO_VERSION_RE.search(text)
-    return match.group(1) if match else DEFAULT_VERSION
+    return read_go_const("main.go", MAIN_GO_VERSION_RE, DEFAULT_VERSION)
 
 
 def go_sources():
@@ -347,7 +361,7 @@ def main():
 
     version, options = parse_args(sys.argv[1:])
     info("=" * 56)
-    info("AI 配置快照备份 · 构建")
+    info(f"{DISPLAY_NAME} · 构建")
     info(f"模块 {GO_MODULE}   版本 {version}")
     info("=" * 56)
     info()

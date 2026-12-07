@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/abluns/ai-config-backup/internal/update"
+	"github.com/abluns/ai-backpack/internal/update"
 )
 
 func TestParseVersionAndCompare(t *testing.T) {
@@ -78,23 +78,23 @@ func TestParseChecksum(t *testing.T) {
 		text string
 		want string
 	}{
-		{"sha256sum", hash + "  ai-config-backup.exe\n", hash},
-		{"sha256sum-star", hash + " *ai-config-backup.exe\n", hash},
-		{"bsd", "SHA256 (ai-config-backup.exe) = " + hash + "\n", hash},
-		{"certutil", "SHA256 hash of file ai-config-backup.exe:\n" + spacedHash(hash) + "\nCertUtil: -hashfile command completed successfully.\n", hash},
+		{"sha256sum", hash + "  ai-backpack.exe\n", hash},
+		{"sha256sum-star", hash + " *ai-backpack.exe\n", hash},
+		{"bsd", "SHA256 (ai-backpack.exe) = " + hash + "\n", hash},
+		{"certutil", "SHA256 hash of file ai-backpack.exe:\n" + spacedHash(hash) + "\nCertUtil: -hashfile command completed successfully.\n", hash},
 		{"bare", hash + "\n", hash},
-		{"multiple", strings.Repeat("b", 64) + "  other.exe\n" + hash + "  ai-config-backup.exe\n", hash},
+		{"multiple", strings.Repeat("b", 64) + "  other.exe\n" + hash + "  ai-backpack.exe\n", hash},
 	}
 	for _, c := range cases {
-		got, err := update.ParseChecksum(c.text, "ai-config-backup.exe")
+		got, err := update.ParseChecksum(c.text, "ai-backpack.exe")
 		if err != nil || got != c.want {
 			t.Fatalf("%s: got %q, err %v", c.name, got, err)
 		}
 	}
-	if _, err := update.ParseChecksum("", "ai-config-backup.exe"); err == nil {
+	if _, err := update.ParseChecksum("", "ai-backpack.exe"); err == nil {
 		t.Fatal("空校验文件应报错")
 	}
-	if _, err := update.ParseChecksum(strings.Repeat("b", 64)+"  other.exe\n"+strings.Repeat("c", 64)+"  second.exe\n", "ai-config-backup.exe"); err == nil {
+	if _, err := update.ParseChecksum(strings.Repeat("b", 64)+"  other.exe\n"+strings.Repeat("c", 64)+"  second.exe\n", "ai-backpack.exe"); err == nil {
 		t.Fatal("找不到目标文件时应报错")
 	}
 }
@@ -119,8 +119,8 @@ func TestLatestRelease(t *testing.T) {
 			"prerelease": false,
 			"created_at": "2026-12-05T10:30:00+08:00",
 			"assets": [
-				{"name":"ai-config-backup.exe","browser_download_url":"https://example.com/app.exe","type":"attach","digest":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
-				{"name":"ai-config-backup.exe.sha256","browser_download_url":"https://example.com/app.sha256","type":"attach"}
+				{"name":"ai-backpack.exe","browser_download_url":"https://example.com/app.exe","type":"attach","digest":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
+				{"name":"ai-backpack.exe.sha256","browser_download_url":"https://example.com/app.sha256","type":"attach"}
 			]
 		}`))
 	}))
@@ -134,7 +134,7 @@ func TestLatestRelease(t *testing.T) {
 		t.Fatalf("解析结果错误: %+v", rel)
 	}
 	exe, err := rel.WindowsAsset()
-	if err != nil || exe.Name != "ai-config-backup.exe" {
+	if err != nil || exe.Name != "ai-backpack.exe" {
 		t.Fatalf("选择 exe 失败: %+v, %v", exe, err)
 	}
 	if got, ok := exe.SHA256(); !ok || got != strings.Repeat("d", 64) {
@@ -145,7 +145,7 @@ func TestLatestRelease(t *testing.T) {
 		t.Fatalf("Checksum 应优先使用 digest: %q, %v", want, err)
 	}
 	sum, err := rel.ChecksumAsset(exe.Name)
-	if err != nil || sum.Name != "ai-config-backup.exe.sha256" {
+	if err != nil || sum.Name != "ai-backpack.exe.sha256" {
 		t.Fatalf("选择校验文件失败: %+v, %v", sum, err)
 	}
 }
@@ -181,14 +181,14 @@ func TestDownloadAndVerify(t *testing.T) {
 		case "/app.exe":
 			_, _ = w.Write(payload)
 		case "/app.exe.sha256":
-			_, _ = w.Write([]byte(hexSum + "  ai-config-backup.exe\n"))
+			_, _ = w.Write([]byte(hexSum + "  ai-backpack.exe\n"))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer srv.Close()
 
-	dest := filepath.Join(t.TempDir(), "ai-config-backup.exe")
+	dest := filepath.Join(t.TempDir(), "ai-backpack.exe")
 	if err := update.Download(context.Background(), srv.URL+"/app.exe", dest, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestDownloadAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := update.ParseChecksum(text, "ai-config-backup.exe")
+	want, err := update.ParseChecksum(text, "ai-backpack.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestWindowsAssetMissing(t *testing.T) {
 	if _, err := rel.WindowsAsset(); !errors.Is(err, update.ErrNoExecutable) {
 		t.Fatalf("err = %v, 期望 ErrNoExecutable", err)
 	}
-	if _, err := rel.ChecksumAsset("ai-config-backup.exe"); !errors.Is(err, update.ErrNoChecksum) {
+	if _, err := rel.ChecksumAsset("ai-backpack.exe"); !errors.Is(err, update.ErrNoChecksum) {
 		t.Fatalf("err = %v, 期望 ErrNoChecksum", err)
 	}
 }

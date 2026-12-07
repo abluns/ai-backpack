@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/webdav"
+	"github.com/abluns/ai-backpack/internal/webdav"
 )
 
 // 上传应回报进度：最后一次回调的 done 等于总字节数，total 为数据长度。

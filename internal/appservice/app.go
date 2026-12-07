@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/abluns/ai-config-backup/internal/backup"
-	"github.com/abluns/ai-config-backup/internal/ccswitch"
-	"github.com/abluns/ai-config-backup/internal/config"
-	"github.com/abluns/ai-config-backup/internal/restore"
-	"github.com/abluns/ai-config-backup/internal/webdav"
+	"github.com/abluns/ai-backpack/internal/backup"
+	"github.com/abluns/ai-backpack/internal/ccswitch"
+	"github.com/abluns/ai-backpack/internal/config"
+	"github.com/abluns/ai-backpack/internal/restore"
+	"github.com/abluns/ai-backpack/internal/webdav"
 )
 
 // App 是暴露给界面的服务。

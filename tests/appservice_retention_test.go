@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/appservice"
-	"github.com/abluns/ai-config-backup/internal/backup"
-	"github.com/abluns/ai-config-backup/internal/config"
+	"github.com/abluns/ai-backpack/internal/appservice"
+	"github.com/abluns/ai-backpack/internal/backup"
+	"github.com/abluns/ai-backpack/internal/config"
 )
 
 // 内容指纹与上次成功上传一致时才跳过；缺任一项都不跳过。

@@ -1,5 +1,5 @@
 // Package update 负责检查 GitCode 发行版、下载新版程序并校验 SHA256。
-// 发行版约定：附带 ai-config-backup.exe 与对应的 .sha256 校验文件。
+// 发行版约定：附带 ai-backpack.exe 与对应的 .sha256 校验文件。
 package update
 
 import (
@@ -17,16 +17,19 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/abluns/ai-backpack/internal/config"
 )
 
-// 发行版仓库。变量形式便于测试时替换。
+// 发行版仓库。变量形式便于测试时替换；repoName 与 config.AppName 同源，
+// 改产品名时数据目录、快照前缀与发行版仓库约定一起联动。
 var (
 	apiBaseURL = "https://api.gitcode.com/api/v5"
 	repoOwner  = "abluns"
-	repoName   = "ai-config-backup"
+	repoName   = config.AppName
 )
 
-const userAgent = "ai-config-backup-updater/1.0"
+const userAgent = config.AppName + "-updater/1.0"
 
 var (
 	// ErrNoRelease 表示仓库还没有创建发行版。
@@ -121,7 +124,7 @@ func LatestFrom(ctx context.Context, baseURL, owner, repo string) (*Release, err
 	return &rel, nil
 }
 
-// WindowsAsset 返回发行版里的 Windows 程序，优先选择名字含 ai-config-backup 的 exe。
+// WindowsAsset 返回发行版里的 Windows 程序，优先选择名字含 ai-backpack 的 exe。
 func (r *Release) WindowsAsset() (Asset, error) {
 	fallback := -1
 	for i, a := range r.Assets {

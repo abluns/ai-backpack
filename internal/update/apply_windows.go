@@ -14,7 +14,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/abluns/ai-config-backup/internal/config"
+	"github.com/abluns/ai-backpack/internal/config"
 )
 
 // ApplyFlag 是更新辅助进程的命令行开关。
@@ -55,8 +55,7 @@ func RunApplyHelper(args []string) int {
 	if len(args) != 6 {
 		return 2
 	}
-	// 辅助进程会写配置，先把旧版主目录配置迁移到 %APPDATA%，避免写入默认配置。
-	config.MigrateFromHome()
+	// 辅助进程会写配置。
 	newExe, target := args[1], args[2]
 	pid, err := strconv.Atoi(args[3])
 	if err != nil {

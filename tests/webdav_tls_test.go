@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/webdav"
+	"github.com/abluns/ai-backpack/internal/webdav"
 )
 
 // TestSkipTLSVerify 验证自签名证书场景下：默认严格校验失败，显式跳过校验后成功。

@@ -1,4 +1,4 @@
-// AI 配置快照备份 —— MyGo native UI 版。
+// AI 背包 —— MyGo native UI 版。
 // 界面状态只在主线程读写；后台任务的结果一律经 win.Update 回传主线程。
 package main
 
@@ -19,11 +19,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/abluns/ai-config-backup/internal/appservice"
-	"github.com/abluns/ai-config-backup/internal/backup"
-	"github.com/abluns/ai-config-backup/internal/config"
-	"github.com/abluns/ai-config-backup/internal/restore"
-	"github.com/abluns/ai-config-backup/internal/update"
+	"github.com/abluns/ai-backpack/internal/appservice"
+	"github.com/abluns/ai-backpack/internal/backup"
+	"github.com/abluns/ai-backpack/internal/config"
+	"github.com/abluns/ai-backpack/internal/restore"
+	"github.com/abluns/ai-backpack/internal/update"
 )
 
 // presets 服务商预设 → WebDAV 地址。选中即填充，仍可手工修改。
@@ -46,13 +46,13 @@ var (
 	keepOptions     = config.KeepOptions()
 )
 
-// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.2.7 覆盖。
-var appVersion = "0.2.7"
+// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.3.0 覆盖。
+var appVersion = "0.3.0"
 
 const (
 	developerName = "abluns"
 	developerURL  = "https://www.aimole.cn"
-	projectURL    = "https://gitcode.com/abluns/ai-config-backup"
+	projectURL    = "https://gitcode.com/abluns/ai-backpack"
 
 	// aboutLabelWidth 是「关于」页键值行的标签宽度，按最长标签「项目地址」（4 字）留足，
 	// 让版本、构建、技术栈、开发者、项目地址的取值左边缘对齐。
@@ -204,7 +204,6 @@ func main() {
 		os.Exit(update.RunApplyHelper(os.Args[1:]))
 	}
 
-	config.MigrateFromHome() // 旧版主目录数据（~/.ai-config-backup）迁到 %APPDATA%
 	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		log.Fatal(err)
@@ -223,7 +222,7 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
-			Title:     "AI 配置快照备份",
+			Title:     config.DisplayName,
 			Width:     windowWidth,
 			Height:    windowHeight,
 			MinWidth:  windowMinWidth,
@@ -273,7 +272,7 @@ func (a *app) sidebar(c *ui.Context) {
 		ui.Row(c).Padding(16, 14, 8, 14).Gap(10).AlignItems(ui.Center).Children(func() {
 			brandMark(c, 30)
 			ui.Column(c).Gap(1).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, "AI 配置快照备份").FontSize(14).Bold().SingleLine()
+				ui.Text(c, config.DisplayName).FontSize(14).Bold().SingleLine()
 				ui.Text(c, "多 IDE 配置 · 技能 · 记忆").FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
 			})
 		})
@@ -896,7 +895,7 @@ func (a *app) aboutPage(c *ui.Context) {
 		ui.Row(c).AlignItems(ui.Center).Gap(14).Children(func() {
 			brandMark(c, 44)
 			ui.Column(c).Gap(1).Children(func() {
-				ui.Text(c, "AI 配置快照备份").FontSize(t.FontSize + 3).Bold()
+				ui.Text(c, config.DisplayName).FontSize(t.FontSize + 3).Bold()
 				ui.Text(c, "版本与更新").FontSize(t.FontSize - 1).TextColor(t.TextMuted)
 			})
 		})
@@ -1828,7 +1827,7 @@ func (a *app) beginUpdateDownload() {
 	}
 	if _, ok := exeAsset.SHA256(); !ok {
 		if _, err := rel.ChecksumAsset(exeAsset.Name); err != nil {
-			a.showDialog("无法更新", err.Error()+"。请发布者附带 ai-config-backup.exe.sha256 后再试。")
+			a.showDialog("无法更新", err.Error()+"。请发布者附带 ai-backpack.exe.sha256 后再试。")
 			a.win.Invalidate()
 			return
 		}
@@ -2154,12 +2153,21 @@ func formatBytes(n int64) string {
 	return fmt.Sprintf("%.1f TB", v/unit)
 }
 
-// afterBackupReload 刷新本地列表，并从磁盘同步最近备份/恢复时间戳。须在主线程调用。
-// 不整体替换 a.cfg：表单里未保存的编辑不能被磁盘旧值冲掉（否则测试连接后输入框清空）。
+// afterBackupReload 在备份/恢复完成后把磁盘配置同步回 a.cfg。须在主线程调用。
+// 状态字段（LastBackup、LastFingerprint、Theme 等）一律以磁盘为准，新增持久化字段
+// 无需改这里；表单可编辑字段以 a.cfg 为准并显式回写——不整体沿用磁盘旧值，否则
+// 表单里未保存的编辑会被冲掉（输入框清空）。新增表单绑定字段必须加进回写清单。
+// Theme 无表单绑定，随磁盘走。
 func (a *app) afterBackupReload() {
 	if cfg, err := config.LoadOrCreate(); err == nil {
-		a.cfg.LastBackup = cfg.LastBackup
-		a.cfg.LastRestore = cfg.LastRestore
+		form := *a.cfg
+		*a.cfg = *cfg
+		a.cfg.Remote = form.Remote
+		a.cfg.EncryptionKey = form.EncryptionKey
+		a.cfg.Sources = form.Sources
+		a.cfg.KeepSnapshots = form.KeepSnapshots
+		a.cfg.AutoBackup = form.AutoBackup
+		a.cfg.AutoBackupHours = form.AutoBackupHours
 	}
 	a.refreshLocal()
 	a.win.Invalidate()

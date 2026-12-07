@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/backup"
-	"github.com/abluns/ai-config-backup/internal/restore"
+	"github.com/abluns/ai-backpack/internal/backup"
+	"github.com/abluns/ai-backpack/internal/restore"
 )
 
 func buildSnapshot(t *testing.T, home string) []byte {

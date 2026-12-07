@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/backup"
+	"github.com/abluns/ai-backpack/internal/backup"
 )
 
 func makeFakeHome(t *testing.T, home string) {

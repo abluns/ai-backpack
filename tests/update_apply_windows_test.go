@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/update"
+	"github.com/abluns/ai-backpack/internal/update"
 )
 
 func TestReplaceFile(t *testing.T) {

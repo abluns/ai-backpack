@@ -5,14 +5,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/appservice"
-	"github.com/abluns/ai-config-backup/internal/config"
+	"github.com/abluns/ai-backpack/internal/appservice"
+	"github.com/abluns/ai-backpack/internal/config"
 )
 
 func TestValidSnapshotName(t *testing.T) {
 	valid := []string{
-		"ai-config-20261205-150000.zip",
-		"ai-config-20261205-150000.zip.enc",
+		"ai-backpack-20261205-150000.zip",
+		"ai-backpack-20261205-150000.zip.enc",
 	}
 	for _, name := range valid {
 		if !appservice.ValidSnapshotName(name) {
@@ -22,11 +22,11 @@ func TestValidSnapshotName(t *testing.T) {
 	invalid := []string{
 		"",
 		"readme.txt",
-		"ai-config-20261205-150000.zip.exe",
-		"../ai-config-20261205-150000.zip",
-		"sub/ai-config-20261205-150000.zip",
-		"sub\\ai-config-20261205-150000.zip",
-		"..\\..\\windows\\system32\\config\\ai-config-x.zip",
+		"ai-backpack-20261205-150000.zip.exe",
+		"../ai-backpack-20261205-150000.zip",
+		"sub/ai-backpack-20261205-150000.zip",
+		"sub\\ai-backpack-20261205-150000.zip",
+		"..\\..\\windows\\system32\\config\\ai-backpack-x.zip",
 	}
 	for _, name := range invalid {
 		if appservice.ValidSnapshotName(name) {
@@ -37,7 +37,7 @@ func TestValidSnapshotName(t *testing.T) {
 
 func TestDeleteSnapshotRejectsBadName(t *testing.T) {
 	a := appservice.NewApp()
-	if _, err := a.DeleteSnapshot("../ai-config-20261205-150000.zip"); err == nil {
+	if _, err := a.DeleteSnapshot("../ai-backpack-20261205-150000.zip"); err == nil {
 		t.Fatal("路径穿越文件名应被拒绝")
 	}
 }
@@ -48,11 +48,11 @@ func TestDeleteSnapshotLocal(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("APPDATA", home)
 
-	dir := filepath.Join(home, "ai-config-backup", "snapshots")
+	dir := filepath.Join(home, "ai-backpack", "snapshots")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	name := "ai-config-20261205-150000.zip"
+	name := "ai-backpack-20261205-150000.zip"
 	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, []byte("zip-bytes"), 0o600); err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestBackupRejectsIncompleteRemoteWithoutLocalSnapshot(t *testing.T) {
 		t.Fatal("WebDAV 未配置时 Backup 应报错")
 	}
 
-	dir := filepath.Join(home, "ai-config-backup", "snapshots")
+	dir := filepath.Join(home, "ai-backpack", "snapshots")
 	entries, err := os.ReadDir(dir)
 	if err == nil && len(entries) > 0 {
 		t.Fatalf("校验失败时不应产生本地快照，实际有 %d 个", len(entries))

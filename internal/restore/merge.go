@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/abluns/ai-config-backup/internal/backup"
+	"github.com/abluns/ai-backpack/internal/backup"
 )
 
 // mergeRule 描述一个既有文件在恢复时怎么做键级合并。

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/config"
+	"github.com/abluns/ai-backpack/internal/config"
 )
 
 func TestLoadOrCreateAndSave(t *testing.T) {
@@ -146,60 +146,11 @@ func TestSnapshotsDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SnapshotsDir: %v", err)
 	}
-	want := filepath.Join(home, "ai-config-backup", "snapshots")
+	want := filepath.Join(home, "ai-backpack", "snapshots")
 	if dir != want {
 		t.Fatalf("SnapshotsDir = %q, 期望 %q", dir, want)
 	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatalf("目录未创建: %v", err)
-	}
-}
-
-func TestMigrateFromHome(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("APPDATA", home)
-
-	// 模拟旧版目录：config.json + snapshots/
-	old := filepath.Join(home, ".ai-config-backup")
-	if err := os.MkdirAll(filepath.Join(old, "snapshots"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	oldCfg := []byte(`{"remote":{"url":"https://old.example.com/dav/"},"theme":"light"}`)
-	if err := os.WriteFile(filepath.Join(old, "config.json"), oldCfg, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(old, "snapshots", "ai-config-x.zip"), []byte("z"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	config.MigrateFromHome()
-
-	newDir := filepath.Join(home, "ai-config-backup")
-	got, err := os.ReadFile(filepath.Join(newDir, "config.json"))
-	if err != nil {
-		t.Fatalf("迁移后 config.json 缺失: %v", err)
-	}
-	if string(got) != string(oldCfg) {
-		t.Fatal("迁移的配置内容不一致")
-	}
-	if _, err := os.Stat(filepath.Join(newDir, "snapshots", "ai-config-x.zip")); err != nil {
-		t.Fatal("迁移后快照文件缺失")
-	}
-	// 旧目录应保留不动（兜底）
-	if _, err := os.Stat(filepath.Join(old, "config.json")); err != nil {
-		t.Fatal("旧目录不应被删除")
-	}
-
-	// 新目录已有 config.json 时应跳过迁移（不覆盖）
-	fresh := filepath.Join(home, "ai-config-backup", "config.json")
-	if err := os.WriteFile(fresh, []byte(`{"theme":"dark"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	config.MigrateFromHome()
-	again, _ := os.ReadFile(fresh)
-	if string(again) == string(oldCfg) {
-		t.Fatal("已迁移后不应被旧配置覆盖")
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/ccswitch"
+	"github.com/abluns/ai-backpack/internal/ccswitch"
 	_ "modernc.org/sqlite"
 )
 

@@ -13,10 +13,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/abluns/ai-config-backup/internal/backup"
-	"github.com/abluns/ai-config-backup/internal/ccswitch"
-	"github.com/abluns/ai-config-backup/internal/config"
-	"github.com/abluns/ai-config-backup/internal/crypto"
+	"github.com/abluns/ai-backpack/internal/backup"
+	"github.com/abluns/ai-backpack/internal/ccswitch"
+	"github.com/abluns/ai-backpack/internal/config"
+	"github.com/abluns/ai-backpack/internal/crypto"
 )
 
 // ErrCancelled 表示恢复被用户取消。返回的 Result 仍包含取消前已完成的计数。

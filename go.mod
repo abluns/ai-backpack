@@ -1,4 +1,4 @@
-module github.com/abluns/ai-config-backup
+module github.com/abluns/ai-backpack
 
 go 1.27.3
 

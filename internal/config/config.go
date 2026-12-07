@@ -1,5 +1,5 @@
 // Package config 管理工具的本地配置：远端连接信息、加密密钥、界面偏好与同步时间。
-// 配置文件保存在 %APPDATA%\ai-config-backup\config.json（无 APPDATA 时退回主目录），
+// 配置文件保存在 %APPDATA%\ai-backpack\config.json（无 APPDATA 时退回主目录），
 // 不进入快照。
 package config
 
@@ -33,24 +33,19 @@ type Config struct {
 	Theme         string `json:"theme"`
 	LastBackup    string `json:"lastBackup"`
 	LastRestore   string `json:"lastRestore"`
-
 	// Sources 是备份子项选择（part ID -> 是否纳入）。nil 或缺 key 视为纳入，
 	// 只有显式 false 才排除；与 backup 包的 selected 语义一致。
 	Sources map[string]bool `json:"sources,omitempty"`
-
 	// AutoBackup 开启后，软件运行期间按 AutoBackupHours 间隔自动备份。
 	AutoBackup      bool `json:"autoBackup,omitempty"`
 	AutoBackupHours int  `json:"autoBackupHours,omitempty"` // 0 视为 24
-
 	// KeepSnapshots 是快照保留份数（本地与云端共用，可选 1/3/5/10，默认 3）。
 	// 备份成功后，本地与云端各保留这么多份，超出部分从最旧的删起。
 	KeepSnapshots int `json:"keepSnapshots,omitempty"`
-
 	// LastFingerprint 是最近一次成功上传的快照内容指纹，LastBackupName 是它的文件名。
 	// 内容没变化时据此跳过打包上传，避免每天堆一份一模一样的快照。
 	LastFingerprint string `json:"lastFingerprint,omitempty"`
 	LastBackupName  string `json:"lastBackupName,omitempty"`
-
 	// InstalledRelease 记录最近一次成功安装的发行版 tag，InstalledReleaseAt 记录其发布时间。
 	// 同版本号重新发布时，用它判断是否已经安装过，避免反复提示同一个更新。
 	InstalledRelease   string `json:"installedRelease,omitempty"`
@@ -58,7 +53,10 @@ type Config struct {
 }
 
 // AppName 是工具名，同时用作数据目录名与云端快照目录的默认值。
-const AppName = "ai-config-backup"
+const AppName = "ai-backpack"
+
+// DisplayName 是界面显示用的产品名。
+const DisplayName = "AI 背包"
 
 // TimeLayout 是配置里记录备份/恢复时间的格式，界面解析与写回都用它。
 const TimeLayout = "2006-01-02 15:04:05"
@@ -68,8 +66,8 @@ func HomeDir() (string, error) {
 	return os.UserHomeDir()
 }
 
-// DataDir 返回工具数据目录 %APPDATA%\ai-config-backup（无 APPDATA 时退回主目录），
-// 不存在则创建。旧版主目录数据由 MigrateFromHome 在应用启动时迁移。
+// DataDir 返回工具数据目录 %APPDATA%\ai-backpack（无 APPDATA 时退回主目录），
+// 不存在则创建。
 func DataDir() (string, error) {
 	base := os.Getenv("APPDATA")
 	if base == "" {
@@ -86,55 +84,7 @@ func DataDir() (string, error) {
 	return dir, nil
 }
 
-// MigrateFromHome 把旧版主目录数据（~/.ai-config-backup）复制到当前数据目录：
-// 只迁 config.json 与 snapshots/ 下的文件；旧目录保留不动，作为兜底。
-// 当前目录已有 config.json 视为已迁移，跳过。应用启动时调用一次。
-func MigrateFromHome() {
-	dir, err := DataDir()
-	if err != nil {
-		return
-	}
-	home, err := HomeDir()
-	if err != nil {
-		return
-	}
-	old := filepath.Join(home, ".ai-config-backup")
-	oldCfg := filepath.Join(old, "config.json")
-	if _, err := os.Stat(oldCfg); err != nil {
-		return // 旧目录不存在或没有配置，无需迁移
-	}
-	newCfg := filepath.Join(dir, "config.json")
-	if _, err := os.Stat(newCfg); err == nil {
-		return // 已迁移过
-	}
-	data, err := os.ReadFile(oldCfg)
-	if err != nil {
-		return
-	}
-	if err := os.WriteFile(newCfg, data, 0o600); err != nil {
-		return
-	}
-	entries, err := os.ReadDir(filepath.Join(old, "snapshots"))
-	if err != nil {
-		return
-	}
-	newSnap := filepath.Join(dir, "snapshots")
-	if err := os.MkdirAll(newSnap, 0o700); err != nil {
-		return
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(old, "snapshots", e.Name()))
-		if err != nil {
-			continue
-		}
-		_ = os.WriteFile(filepath.Join(newSnap, e.Name()), b, 0o600)
-	}
-}
-
-// SnapshotsDir 返回本地快照目录 ~/.ai-config-backup/snapshots。
+// SnapshotsDir 返回本地快照目录 %APPDATA%\ai-backpack\snapshots。
 func SnapshotsDir() (string, error) {
 	dir, err := DataDir()
 	if err != nil {

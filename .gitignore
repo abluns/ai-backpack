@@ -1,6 +1,6 @@
 # 构建产物：build.py 输出到 bin/，go build . 默认落在根目录
 bin/
-/ai-config-backup.exe
+/ai-backpack.exe
 *.sha256
 
 # 编辑器 / 工具工作区

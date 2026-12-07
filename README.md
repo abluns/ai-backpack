@@ -1,6 +1,6 @@
 <img src="assets/logo.png" width="96" alt="应用图标">
 
-# AI 配置快照备份
+# AI 背包
 
 把本机 AI 编程工具（IDE / CLI）的配置、技能与记忆打包成快照，先上传到你自己的 WebDAV 网盘，再保留一份本地副本；换机或重装时可一键恢复。
 
@@ -60,10 +60,10 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 ## 数据位置
 
-- 配置：`%APPDATA%\ai-config-backup\config.json`（无 `APPDATA` 时退回主目录）
-- 本地快照：`%APPDATA%\ai-config-backup\snapshots\`
+- 配置：`%APPDATA%\ai-backpack\config.json`（无 `APPDATA` 时退回主目录）
+- 本地快照：`%APPDATA%\ai-backpack\snapshots\`
 
-配置文件与快照都不进入备份包；旧版主目录 `~/.ai-config-backup` 的数据会在启动时自动迁移。WebDAV 密码可用环境变量 `AI_BACKUP_WEBDAV_PASSWORD` 覆盖，避免明文落盘。
+配置文件与快照都不进入备份包。WebDAV 密码可用环境变量 `AI_BACKUP_WEBDAV_PASSWORD` 覆盖，避免明文落盘。
 
 ## 构建
 
@@ -79,8 +79,8 @@ python build.py --check      # 只做检查与测试，不产出二进制
 
 也可用环境变量 `AI_CONFIG_VERSION` 指定版本号。输出在 `bin/`：
 
-- `ai-config-backup.exe`：主程序（图标已嵌入 PE 资源）
-- `ai-config-backup.exe.sha256`：自动更新用的校验文件
+- `ai-backpack.exe`：主程序（图标已嵌入 PE 资源）
+- `ai-backpack.exe.sha256`：自动更新用的校验文件
 
 测试统一放在 `tests/`，运行 `go test ./...`。
 
@@ -105,5 +105,5 @@ build.py                   六步构建脚本
 
 ## 项目地址
 
-- GitCode：<https://gitcode.com/abluns/ai-config-backup>
+- GitCode：<https://gitcode.com/abluns/ai-backpack>
 - 开发者：[abluns](https://www.aimole.cn)

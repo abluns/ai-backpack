@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/appservice"
-	"github.com/abluns/ai-config-backup/internal/backup"
-	"github.com/abluns/ai-config-backup/internal/config"
+	"github.com/abluns/ai-backpack/internal/appservice"
+	"github.com/abluns/ai-backpack/internal/backup"
+	"github.com/abluns/ai-backpack/internal/config"
 )
 
 // 从云端恢复时，下载的快照应同时存到本地：列表显示「本地+云端」，
@@ -68,7 +68,7 @@ func TestPeekRemoteCachesLocally(t *testing.T) {
 	}
 
 	// 本地应存在与云端同名的一份副本。
-	localPath := filepath.Join(home, "ai-config-backup", "snapshots", snap.Filename)
+	localPath := filepath.Join(home, "ai-backpack", "snapshots", snap.Filename)
 	if _, err := os.Stat(localPath); err != nil {
 		t.Fatalf("云端快照应缓存到本地: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestPeekRemoteReplacesCorruptLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	localPath := filepath.Join(home, "ai-config-backup", "snapshots", snap.Filename)
+	localPath := filepath.Join(home, "ai-backpack", "snapshots", snap.Filename)
 	if err := os.MkdirAll(filepath.Dir(localPath), 0o700); err != nil {
 		t.Fatal(err)
 	}

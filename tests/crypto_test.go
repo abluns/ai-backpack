@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/abluns/ai-config-backup/internal/crypto"
+	"github.com/abluns/ai-backpack/internal/crypto"
 )
 
 func TestEncryptDecrypt(t *testing.T) {

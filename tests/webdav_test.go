@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/abluns/ai-config-backup/internal/webdav"
+	"github.com/abluns/ai-backpack/internal/webdav"
 )
 
 func TestClientOperations(t *testing.T) {
@@ -24,7 +24,7 @@ func TestClientOperations(t *testing.T) {
 		case "PROPFIND":
 			w.Header().Set("Content-Type", "application/xml")
 			w.WriteHeader(http.StatusMultiStatus)
-			_, _ = io.WriteString(w, `<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/ai-backup/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/ai-backup/ai-config-backup</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype><D:getcontentlength>0</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/ai-backup/ai-config-20260101-120000.zip</D:href><D:propstat><D:prop><D:getcontentlength>1234</D:getcontentlength><D:getlastmodified>Mon, 01 Jan 2026 12:00:00 GMT</D:getlastmodified></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`)
+			_, _ = io.WriteString(w, `<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/ai-backup/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/ai-backup/ai-backpack</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype><D:getcontentlength>0</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/ai-backup/ai-backpack-20260101-120000.zip</D:href><D:propstat><D:prop><D:getcontentlength>1234</D:getcontentlength><D:getlastmodified>Mon, 01 Jan 2026 12:00:00 GMT</D:getlastmodified></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`)
 		case "MKCOL":
 			w.WriteHeader(http.StatusCreated)
 		case "PUT":
@@ -64,7 +64,7 @@ func TestClientOperations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if len(files) != 1 || files[0].Name != "ai-config-20260101-120000.zip" || files[0].Size != 1234 {
+	if len(files) != 1 || files[0].Name != "ai-backpack-20260101-120000.zip" || files[0].Size != 1234 {
 		t.Fatalf("列表结果不符: %+v", files)
 	}
 	// LastModified 必须已转为本地 "2006-01-02 15:04:05" 格式（不再是英文 GMT 串）。

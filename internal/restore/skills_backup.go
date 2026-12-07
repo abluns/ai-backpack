@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/abluns/ai-config-backup/internal/backup"
+	"github.com/abluns/ai-backpack/internal/backup"
 )
 
 // skillsBackupPrefix 是覆盖前备份目录的前缀，与 skills 平级，不会被备份工具收集。
