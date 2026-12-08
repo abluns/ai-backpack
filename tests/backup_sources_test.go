@@ -81,8 +81,8 @@ func TestSkillAssetsToggle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(noAssets) != 1 || noAssets[0].Snap != "agents/skills/ui/SKILL.md" {
-		t.Fatalf("跳过资源后应只剩 SKILL.md: %+v", noAssets)
+	if len(noAssets.Files) != 1 || noAssets.Files[0].Snap != "agents/skills/ui/SKILL.md" {
+		t.Fatalf("跳过资源后应只剩 SKILL.md: %+v", noAssets.Files)
 	}
 }
 
@@ -143,10 +143,8 @@ func TestClaudeJSONSanitized(t *testing.T) {
 // 新增来源要能收集，也要能映射回本机路径。
 func TestNewSourcesRoundTrip(t *testing.T) {
 	home := t.TempDir()
-	writeFile(t, home, ".claude/plugins/installed_plugins.json", `{"version":2}`)
-	writeFile(t, home, ".claude/plugins/plugin-catalog-cache.json", `{"big":"cache"}`)
 	writeFile(t, home, ".claude/agents/reviewer.md", "agent")
-	writeFile(t, home, ".claude/hooks/guard.sh", "hook")
+	writeFile(t, home, ".claude/keybindings.json", `{"bindings":[]}`)
 	writeFile(t, home, ".config/opencode/agents/build.md", "agent")
 	writeFile(t, home, ".omp/profiles/dev/agent/config.yml", "model: x\n")
 	writeFile(t, home, "AppData/Roaming/Code - Insiders/User/mcp.json", `{"servers":{}}`)
@@ -161,9 +159,8 @@ func TestNewSourcesRoundTrip(t *testing.T) {
 		got[f.Snap] = true
 	}
 	want := map[string]string{
-		"claude/plugins/installed_plugins.json":     ".claude/plugins/installed_plugins.json",
 		"claude/agents/reviewer.md":                 ".claude/agents/reviewer.md",
-		"claude/hooks/guard.sh":                     ".claude/hooks/guard.sh",
+		"claude/keybindings.json":                   ".claude/keybindings.json",
 		"opencode/agents/build.md":                  ".config/opencode/agents/build.md",
 		"omp-profiles/dev/agent/config.yml":         ".omp/profiles/dev/agent/config.yml",
 		"vscode-insiders/mcp.json":                  "AppData/Roaming/Code - Insiders/User/mcp.json",
@@ -183,8 +180,8 @@ func TestNewSourcesRoundTrip(t *testing.T) {
 			t.Errorf("LocalPath(%s) = %q, 期望 %q", snap, target, rel)
 		}
 	}
-	if got["claude/plugins/plugin-catalog-cache.json"] {
-		t.Error("插件目录缓存不应备份")
+	if got["claude/plugins/installed_plugins.json"] || got["claude/plugins/plugin-catalog-cache.json"] {
+		t.Error("插件目录内的文件不应备份")
 	}
 }
 
@@ -203,9 +200,9 @@ func TestJunkFilesExcluded(t *testing.T) {
 	for _, rel := range junk {
 		writeFile(t, home, rel, "junk")
 	}
-	// 有效配置：settings.json-* 是多个服务商的配置，不是备份文件，必须保留。
+	// 有效配置不是备份文件，必须保留。
 	writeFile(t, home, ".claude/settings.json", `{}`)
-	writeFile(t, home, ".claude/settings.json-aiping", `{}`)
+	writeFile(t, home, ".claude/keybindings.json", `{}`)
 	writeFile(t, home, ".claude/CLAUDE.md", "rules")
 
 	files, err := backup.Collect(home)
@@ -216,7 +213,7 @@ func TestJunkFilesExcluded(t *testing.T) {
 	for _, f := range files {
 		got[f.Snap] = true
 	}
-	for _, want := range []string{"claude/settings.json", "claude/settings.json-aiping", "claude/CLAUDE.md"} {
+	for _, want := range []string{"claude/settings.json", "claude/keybindings.json", "claude/CLAUDE.md"} {
 		if !got[want] {
 			t.Errorf("有效配置缺失: %s", want)
 		}
@@ -242,15 +239,28 @@ func isJunk(snap string) bool {
 func TestFingerprintStable(t *testing.T) {
 	a := []backup.Entry{{Path: "a", SHA256: "1"}, {Path: "b", SHA256: "2"}}
 	b := []backup.Entry{{Path: "b", SHA256: "2"}, {Path: "a", SHA256: "1"}}
-	if backup.Fingerprint(a) != backup.Fingerprint(b) {
+	if backup.Fingerprint(a, nil) != backup.Fingerprint(b, nil) {
 		t.Fatal("顺序不同应得到相同指纹")
 	}
 	c := []backup.Entry{{Path: "a", SHA256: "1"}, {Path: "b", SHA256: "3"}}
-	if backup.Fingerprint(a) == backup.Fingerprint(c) {
+	if backup.Fingerprint(a, nil) == backup.Fingerprint(c, nil) {
 		t.Fatal("内容变化应改变指纹")
 	}
-	if backup.Fingerprint(a) != backup.Fingerprint(append(a, backup.Entry{Path: "manifest.json", SHA256: "x"})) {
+	if backup.Fingerprint(a, nil) != backup.Fingerprint(append(a, backup.Entry{Path: "manifest.json", SHA256: "x"}), nil) {
 		t.Fatal("manifest.json 不应参与指纹")
+	}
+}
+
+// 链接变化也要改变指纹：链接目标不同意味着恢复结果不同。
+func TestFingerprintIncludesLinks(t *testing.T) {
+	entries := []backup.Entry{{Path: "a", SHA256: "1"}}
+	one := []backup.Link{{Path: "claude/skills/x", Target: ".agents/skills/x"}}
+	two := []backup.Link{{Path: "claude/skills/x", Target: ".agents/skills/y"}}
+	if backup.Fingerprint(entries, one) == backup.Fingerprint(entries, two) {
+		t.Fatal("链接目标变化应改变指纹")
+	}
+	if backup.Fingerprint(entries, nil) == backup.Fingerprint(entries, one) {
+		t.Fatal("新增链接应改变指纹")
 	}
 }
 

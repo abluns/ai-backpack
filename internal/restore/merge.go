@@ -23,16 +23,16 @@ type mergeRule struct {
 // 这些文件都是"多个工具共用一份配置"的形态，文件级跳过会让新机器的配置丢失。
 var mergeRules = map[string]mergeRule{
 	// mcpServers 形态。
-	"mcp.json":                                  {jsonPaths: []string{"mcpServers"}},
-	"claude/settings.json":                      {jsonPaths: []string{"mcpServers"}},
-	"claude/settings.local.json":                {jsonPaths: []string{"mcpServers"}},
+	"mcp.json":             {jsonPaths: []string{"mcpServers"}},
+	"claude/settings.json": {jsonPaths: []string{"mcpServers"}},
 	"claude-desktop/claude_desktop_config.json": {jsonPaths: []string{"mcpServers"}},
 	"copilot/mcp-config.json":                   {jsonPaths: []string{"mcpServers"}},
 	"codebuddy/mcp.json":                        {jsonPaths: []string{"mcpServers"}},
 	"workbuddy/mcp.json":                        {jsonPaths: []string{"mcpServers"}},
 	"pi/mcp.json":                               {jsonPaths: []string{"mcpServers"}},
+	"omp/mcp.json":                              {jsonPaths: []string{"mcpServers"}},
 	"gemini/settings.json":                      {jsonPaths: []string{"mcpServers"}},
-	"qwen/settings.json":                        {jsonPaths: []string{"mcpServers"}},
+	"qoder/settings.json":                       {jsonPaths: []string{"mcpServers"}},
 	// VS Code 用 servers 字段名。
 	"vscode/mcp.json":          {jsonPaths: []string{"servers"}},
 	"vscode-insiders/mcp.json": {jsonPaths: []string{"servers"}},

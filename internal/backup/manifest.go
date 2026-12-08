@@ -23,6 +23,13 @@ type Entry struct {
 	SHA256 string `json:"sha256"`
 }
 
+// Link 是清单记录的一条链接（Windows 上多为目录 junction），恢复时按目标重建。
+// 链接内容不进快照：目标本身已经在白名单里，重建链接即可恢复原状。
+type Link struct {
+	Path   string `json:"path"`   // 链接在快照内的位置，与 Entry.Path 同一映射规则
+	Target string `json:"target"` // 目标相对主目录的路径（斜杠分隔），必须位于主目录之内
+}
+
 // Manifest 是快照元数据。
 type Manifest struct {
 	Version   int      `json:"version"`
@@ -30,6 +37,7 @@ type Manifest struct {
 	Home      string   `json:"home"`
 	Hostname  string   `json:"hostname,omitempty"`  // 生成此快照的设备名（旧快照可能没有）
 	Selection []string `json:"selection,omitempty"` // 打包时勾选的备份子项（part ID，全量时为空）
+	Links     []Link   `json:"links,omitempty"`     // 恢复时需要重建的链接
 	Entries   []Entry  `json:"entries"`
 }
 
@@ -66,15 +74,19 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	return m, nil
 }
 
-// Fingerprint 把条目列表（路径 + 校验值）压成一个指纹，用于判断两次备份的内容是否一致。
+// Fingerprint 把条目与链接压成一个指纹，用于判断两次备份的内容是否一致。
 // 条目顺序可能因 extras 先写入而不同，先排序再算，保证可比。
-func Fingerprint(entries []Entry) string {
-	pairs := make([]string, 0, len(entries))
+func Fingerprint(entries []Entry, links []Link) string {
+	pairs := make([]string, 0, len(entries)+len(links))
 	for _, e := range entries {
 		if e.Path == "manifest.json" {
 			continue
 		}
 		pairs = append(pairs, e.Path+"\x00"+e.SHA256)
+	}
+	// 链接的变化同样会改变恢复结果，一并计入指纹。
+	for _, l := range links {
+		pairs = append(pairs, "link\x00"+l.Path+"\x00"+l.Target)
 	}
 	sort.Strings(pairs)
 	h := sha256.New()
@@ -117,6 +129,54 @@ func joinPath(parts []string) string {
 	return strings.Join(parts, "/")
 }
 
+// InsideDir 报告 path 是否位于根目录 dir 之内。收集链接与恢复重建链接共用同一判据，
+// 确保快照记录的目标与恢复时接受的目标范围一致。
+func InsideDir(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// snapBases 把快照路径首段映射为主目录下的目录（斜杠分隔）。
+// 单文件条目（mcp.json 等）映射到同名的点文件。
+var snapBases = map[string]string{
+	"agents":          ".agents",
+	"claude":          ".claude",
+	"claude-desktop":  "AppData/Roaming/Claude",
+	"claude.json":     ".claude.json",
+	"cc-switch":       ".cc-switch",
+	"codebuddy":       ".codebuddy",
+	"codex":           ".codex",
+	"copilot":         ".copilot",
+	"dsh":             ".dsh",
+	"gemini":          ".gemini",
+	"antigravity":     ".gemini", // Antigravity 的配置都落在 ~/.gemini/ 下
+	"git":             ".config/git",
+	"gitconfig":       ".gitconfig",
+	"grok":            ".grok",
+	"hermes":          ".hermes",
+	"mcp.json":        ".mcp.json",
+	"npmrc":           ".npmrc",
+	"omp":             ".omp/agent",
+	"omp-profiles":    ".omp/profiles",
+	"openclaw":        ".openclaw",
+	"opencode":        ".config/opencode",
+	"pi":              ".pi/agent",
+	"qoder":           ".qoder-cn", // Qoder CLI CN 与项目级 .qoder 区分
+	"vscode":          "AppData/Roaming/Code/User",
+	"vscode-insiders": "AppData/Roaming/Code - Insiders/User",
+	"workbuddy":       ".workbuddy",
+	"zcode":           ".zcode",
+}
+
+// snapExactPaths 覆盖无法用「首段→目录」表达的个别条目（快照内路径 → 相对主目录的路径）。
+// 目前只有 ~/.dsh/.credentials.yaml 因为落盘带前导点、而快照内不带。
+var snapExactPaths = map[string]string{
+	"dsh/credentials.yaml": ".dsh/.credentials.yaml",
+}
+
 // LocalPath 把快照内相对路径解析为本机绝对路径，拒绝越界路径。
 // 它与 snapshotPath 的映射规则对称：claude -> .claude，opencode -> .config/opencode。
 func LocalPath(home, snapPath string) (string, bool) {
@@ -124,44 +184,15 @@ func LocalPath(home, snapPath string) (string, bool) {
 	if clean == "." || filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
 		return "", false
 	}
-	parts := strings.Split(clean, string(filepath.Separator))
-	if len(parts) == 0 {
-		return "", false
+	slash := filepath.ToSlash(clean)
+	if rel, ok := snapExactPaths[slash]; ok {
+		return filepath.Join(home, filepath.FromSlash(rel)), true
 	}
-	switch parts[0] {
-	case "agents", "claude", "codex", "hermes", "workbuddy", "copilot", "codebuddy", "zcode", "cc-switch",
-		"grok", "gemini", "qwen", "openclaw":
-		parts[0] = "." + parts[0]
-	case "antigravity":
-		// Antigravity 的配置都落在 ~/.gemini/ 下（与 Gemini CLI 共目录）。
-		return filepath.Join(home, ".gemini", filepath.Join(parts[1:]...)), true
-	case "pi":
-		return filepath.Join(home, ".pi", "agent", filepath.Join(parts[1:]...)), true
-	case "omp":
-		return filepath.Join(home, ".omp", "agent", filepath.Join(parts[1:]...)), true
-	case "omp-profiles":
-		return filepath.Join(home, ".omp", "profiles", filepath.Join(parts[1:]...)), true
-	case "dsh":
-		if len(parts) == 2 && parts[1] == "credentials.yaml" {
-			return filepath.Join(home, ".dsh", ".credentials.yaml"), true
-		}
-		parts[0] = ".dsh"
-	case "opencode", "git":
-		return filepath.Join(home, ".config", filepath.Join(parts...)), true
-	case "zed":
-		// 已不再备份 Zed，保留映射只为让含 zed/ 的旧快照仍还原到原位置。
-		return filepath.Join(home, ".config", filepath.Join(parts...)), true
-	case "vscode":
-		return filepath.Join(home, "AppData", "Roaming", "Code", "User", filepath.Join(parts[1:]...)), true
-	case "vscode-insiders":
-		return filepath.Join(home, "AppData", "Roaming", "Code - Insiders", "User", filepath.Join(parts[1:]...)), true
-	case "claude-desktop":
-		return filepath.Join(home, "AppData", "Roaming", "Claude", filepath.Join(parts[1:]...)), true
-	case "mcp.json", "claude.json", "gitconfig", "npmrc":
-		parts[0] = "." + parts[0]
-	default:
+	parts := strings.Split(slash, "/")
+	base, ok := snapBases[parts[0]]
+	if !ok {
 		// 未知前缀一律拒绝：快照可能来自明文 WebDAV，不能被当成任意路径写进主目录。
 		return "", false
 	}
-	return filepath.Join(home, filepath.Join(parts...)), true
+	return filepath.Join(home, filepath.FromSlash(base), filepath.Join(parts[1:]...)), true
 }

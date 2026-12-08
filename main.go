@@ -46,17 +46,13 @@ var (
 	keepOptions     = config.KeepOptions()
 )
 
-// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.3.2 覆盖。
-var appVersion = "0.3.2"
+// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.3.3 覆盖。
+var appVersion = "0.3.3"
 
 const (
 	developerName = "abluns"
 	developerURL  = "https://www.aimole.cn"
 	projectURL    = "https://gitcode.com/abluns/ai-backpack"
-
-	// aboutLabelWidth 是「关于」页键值行的标签宽度，按最长标签「项目地址」（4 字）留足，
-	// 让版本、构建、技术栈、开发者、项目地址的取值左边缘对齐。
-	aboutLabelWidth = 64
 
 	// 窗口初始尺寸与最小尺寸。
 	windowWidth     = 980
@@ -139,7 +135,9 @@ type app struct {
 	resultMsg   string
 
 	// 待显示的轻提示（Toast）。在下一帧 view 里消费。
-	pendingToast string
+	// detail 非空时用 MyGo 的两行 Toast（标题加粗、说明次色），避免把多行塞进标题。
+	pendingToast       string
+	pendingToastDetail string
 
 	// 测试连接的内联结果（不弹框）：进行中 / 成功 / 失败文案。
 	testConnecting bool
@@ -304,8 +302,9 @@ func (a *app) sidebar(c *ui.Context) {
 				a.win.Invalidate()
 			})
 		}
+		ui.Divider(c)
 		ui.Text(c, "上次备份 "+backupAgoLabel(a.cfg.LastBackup)).FontSize(t.FontSize-2).
-			TextColor(t.TextMuted).Padding(8, 14, 14, 14).SingleLine()
+			TextColor(t.TextMuted).Padding(10, 14, 14, 14).SingleLine()
 	})
 }
 
@@ -346,7 +345,7 @@ func (a *app) pageHeader(c *ui.Context, title, desc string) {
 	t := c.Theme()
 	ui.Column(c).Gap(2).Children(func() {
 		ui.Text(c, title).FontSize(20).Bold()
-		ui.Text(c, desc).TextColor(t.TextMuted)
+		ui.Text(c, desc).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 	})
 }
 
@@ -410,7 +409,11 @@ func (a *app) sourcesCard(c *ui.Context) {
 		ui.Row(c).Fill().AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(8).Children(func() {
 				accentBar(c)
-				ui.Text(c, "备份来源").Bold()
+				ui.Column(c).Gap(1).Children(func() {
+					ui.Text(c, "备份来源").Bold()
+					ui.Text(c, "勾选后立即保存，下次备份生效").
+						FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+				})
 			})
 			if len(a.sources) > 0 {
 				// 全局全选框：全部选中为勾选，部分为混合态；点击在全选与全不选之间切换。
@@ -419,14 +422,13 @@ func (a *app) sourcesCard(c *ui.Context) {
 					a.setAllChecked(state == ui.CheckOn)
 				}
 			}
-			ui.Text(c, "勾选后立即保存，下次备份生效").TextColor(t.TextMuted)
 		})
 		if len(a.sources) == 0 {
-			ui.Text(c, "正在检测本机目录…").TextColor(t.TextMuted)
+			noticePanel(c, "正在检测本机目录…", t.TextMuted)
 			return
 		}
 		// 全部来源平铺渲染，页面滚动负责查看；多子项来源默认收起，点击"子项"展开。
-		ui.Column(c).Fill().Gap(10).Children(func() {
+		ui.Column(c).Fill().Gap(6).Children(func() {
 			for _, s := range a.sources {
 				a.sourceRow(c, s)
 			}
@@ -439,23 +441,26 @@ func (a *app) sourceRow(c *ui.Context, s appservice.SourceSelectionInfo) {
 	if a.expandedSources == nil {
 		a.expandedSources = make(map[string]bool)
 	}
-	ui.Column(c).Fill().Gap(4).Children(func() {
-		ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Children(func() {
+	color := t.Accent
+	status := "可备份"
+	if !s.Found {
+		color = t.Danger
+		status = "未检测到"
+	}
+	ui.Column(c).Fill().Gap(6).Padding(10, 12).Radius(t.Radius + 2).
+		Background(t.Surface).Children(func() {
+		ui.Row(c).Fill().AlignItems(ui.Center).Gap(10).Children(func() {
 			// 主勾选框：全部子项选中才算勾选，部分选中显示为混合态；
 			// 点击时部分/未选变全选，已全选则全部取消。
 			state := a.sourceState(s)
 			if ui.CheckboxState(c.Key(s.ID), &state, "").Changed() {
 				a.setSourceChecked(s, state == ui.CheckOn)
 			}
-			ui.Column(c).Grow(1).Gap(0).Children(func() {
-				ui.Row(c).Fill().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, s.Title).Bold()
-					if !s.Found {
-						ui.Text(c, "本机未检测到").TextColor(t.TextMuted)
-					}
-				})
-				ui.Text(c, s.Desc).TextColor(t.TextMuted)
+			ui.Column(c).Grow(1).Gap(1).Children(func() {
+				ui.Text(c, s.Title).Bold()
+				ui.Text(c, s.Desc).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 			})
+			statusBadge(c, status, color)
 			// 多子项来源提供展开/收起开关。
 			if len(s.Parts) > 1 && s.Found {
 				label := "子项 ▸"
@@ -471,6 +476,7 @@ func (a *app) sourceRow(c *ui.Context, s appservice.SourceSelectionInfo) {
 		})
 		expanded := a.expandedSources[s.ID] && s.Found
 		if expanded && len(s.Parts) > 0 {
+			ui.Divider(c)
 			ui.Column(c).Fill().Gap(2).Padding(0, 0, 0, 28).Children(func() {
 				for _, p := range s.Parts {
 					pp := p
@@ -591,54 +597,45 @@ func (a *app) formCard(c *ui.Context) {
 			accentBar(c)
 			ui.Text(c, "连接信息").Bold()
 		})
-		ui.Row(c).Fill().Gap(12).Children(func() {
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, "服务商").TextColor(t.TextMuted)
-				// 显式定高：Select 在此布局下会被 Fill 垂直拉伸，压到下一行标签。
-				if ui.Select(c, &a.cfg.Remote.Provider, providers).Fill().Height(34).Changed() {
+		// 用 MyGo 的 Form/Field：标签独立成列并自动对齐，说明与错误由字段统一排版。
+		ui.Form(c, func() {
+			ui.Field(c, "服务商", func() {
+				if ui.Select(c, &a.cfg.Remote.Provider, providers).FillWidth().Changed() {
 					if u, ok := presets[a.cfg.Remote.Provider]; ok {
 						a.cfg.Remote.URL = u
 					}
 				}
 			})
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, "远程根目录").TextColor(t.TextMuted)
-				ui.TextInput(c, &a.cfg.Remote.RootDir).Fill().Placeholder(config.AppName)
+			ui.Field(c, "远程根目录", func() {
+				ui.TextInput(c, &a.cfg.Remote.RootDir).FillWidth().Placeholder(config.AppName)
 			})
-		})
-		ui.Column(c).Fill().Gap(4).Children(func() {
-			ui.Text(c, "WebDAV 服务器地址").TextColor(t.TextMuted)
-			ui.TextInput(c, &a.cfg.Remote.URL).Fill().Placeholder("https://dav.example.com/dav/")
-			if hint := providerHint(a.cfg.Remote.Provider); hint != "" {
-				ui.Text(c, hint).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
-			}
-		})
-		ui.Checkbox(c, &a.cfg.Remote.InsecureTLS, "忽略 HTTPS 证书错误（自签名证书时开启）")
-		ui.Row(c).Fill().Gap(12).Children(func() {
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, "账户").TextColor(t.TextMuted)
-				ui.TextInput(c, &a.cfg.Remote.Username).Fill().Placeholder("邮箱或用户名")
+			ui.Field(c, "服务器地址", func() {
+				ui.TextInput(c, &a.cfg.Remote.URL).FillWidth().Placeholder("https://dav.example.com/dav/")
+				fieldHint(c, providerHint(a.cfg.Remote.Provider))
 			})
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, "密码（应用专用密码）").TextColor(t.TextMuted)
-				ui.TextInput(c, &a.password).Fill().Password().Placeholder("留空则沿用已保存的密码")
+			ui.Field(c, "HTTPS 证书", func() {
+				ui.Checkbox(c, &a.cfg.Remote.InsecureTLS, "忽略证书错误（自签名证书时开启）")
 			})
-		})
-		ui.Column(c).Fill().Gap(4).Children(func() {
-			ui.Text(c, "云数据加密密钥（可选，留空明文存储）").TextColor(t.TextMuted)
-			ui.TextInput(c, &a.cfg.EncryptionKey).Fill().Password().Placeholder("留空则不加密")
-			ui.Text(c, "密钥只保存在本机；换机恢复时需要填写同一密钥。").
-				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
-		})
-		ui.Column(c).Fill().Gap(4).Children(func() {
-			ui.Text(c, "快照保留份数（本地与云端共用）").TextColor(t.TextMuted)
-			if ui.Select(c, &a.keepLabel, keepOptions).Width(120).Height(34).Changed() {
-				a.cfg.KeepSnapshots = config.ParseKeep(a.keepLabel)
-				if err := config.Save(a.cfg); err != nil {
-					a.showDialog("保存保留份数失败", err.Error())
+			ui.Field(c, "账户", func() {
+				ui.TextInput(c, &a.cfg.Remote.Username).FillWidth().Placeholder("邮箱或用户名")
+			})
+			ui.Field(c, "密码", func() {
+				ui.TextInput(c, &a.password).FillWidth().Password().Placeholder("留空则沿用已保存的密码")
+			})
+			ui.Field(c, "加密密钥", func() {
+				ui.TextInput(c, &a.cfg.EncryptionKey).FillWidth().Password().Placeholder("留空则不加密")
+				fieldHint(c, "只保存在本机；换机恢复时需要填写同一密钥。")
+			})
+			ui.Field(c, "保留份数", func() {
+				if ui.Select(c, &a.keepLabel, keepOptions).Width(160).Changed() {
+					a.cfg.KeepSnapshots = config.ParseKeep(a.keepLabel)
+					if err := config.Save(a.cfg); err != nil {
+						a.showDialog("保存保留份数失败", err.Error())
+					}
+					a.win.Invalidate()
 				}
-				a.win.Invalidate()
-			}
+				fieldHint(c, "本地与云端共用。")
+			})
 		})
 		ui.Row(c).Gap(8).Children(func() {
 			label := "测试连接"
@@ -671,7 +668,7 @@ func (a *app) overviewPage(c *ui.Context) {
 		ui.Row(c).Fill().Gap(16).Children(func() {
 			ui.Column(c).Grow(1).Gap(6).Children(func() {
 				ui.Text(c, title).FontSize(18).Bold()
-				ui.Text(c, desc).TextColor(t.TextMuted)
+				ui.Text(c, desc).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 				ui.Row(c).Gap(8).Padding(8, 0, 0, 0).Children(func() {
 					if !configured {
 						ui.PrimaryButton(c, "配置 WebDAV").OnClick(func() { a.router.Push("/remote") })
@@ -724,12 +721,46 @@ func (a *app) backupOverdue() bool {
 	return age > manualBackupOverdue
 }
 
+// fieldHint 是字段下方的说明文字：比主标小一号，用次要色。
+// MyGo 的 Field.Description 用 FontSize-1，与项目统一的辅助字号差一档，故自行渲染。
+func fieldHint(c *ui.Context, text string) {
+	if text == "" {
+		return
+	}
+	t := c.Theme()
+	ui.Text(c, text).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+}
+
+// statusBadge 是 MyGo 的胶囊徽标：正常用主题强调色，异常用危险色。
+func statusBadge(c *ui.Context, label string, color ui.Color) {
+	ui.Badge(c, label).Background(color.Alpha(0.12)).TextColor(color)
+}
+
+// noticePanel 是卡片内的提示条：整行浅色底，用于空状态、加载中与错误提示。
+// 用颜色的低透明度版本作为底色，文字仍用原色，避免提示散落在正文里。
+func noticePanel(c *ui.Context, text string, color ui.Color) {
+	t := c.Theme()
+	ui.Column(c).FillWidth().Padding(12, 14).Radius(t.Radius + 2).
+		Background(color.Alpha(0.08)).Children(func() {
+		ui.Text(c, text).FontSize(t.FontSize - 2).TextColor(color)
+	})
+}
+
+// stepRow 是「使用流程」里的一步：左侧序号徽标，右侧正文。
+func stepRow(c *ui.Context, n int, text string) {
+	t := c.Theme()
+	ui.Row(c).Fill().AlignItems(ui.Center).Gap(10).Children(func() {
+		ui.Badge(c, fmt.Sprint(n)).Background(t.Accent.Alpha(0.12)).TextColor(t.Accent)
+		ui.Text(c, text).Grow(1)
+	})
+}
+
 // webdavPill 是首页右上角的 WebDAV 状态标记。
 func (a *app) webdavPill(c *ui.Context, configured bool) {
 	t := c.Theme()
 	label, bg, fg := "WebDAV 已配置", t.Accent.Alpha(0.12), t.Accent
 	if !configured {
-		label, bg, fg = "WebDAV 未配置", t.TextMuted.Alpha(0.12), t.TextMuted
+		label, bg, fg = "WebDAV 未配置", t.Danger.Alpha(0.12), t.Danger
 	}
 	ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(4, 10).Radius(999).Background(bg).Shrink(0).Children(func() {
 		ui.Box(c).Width(7).Height(7).Radius(4).Background(fg)
@@ -746,13 +777,21 @@ func (a *app) dataLocationCard(c *ui.Context) {
 			ui.Text(c, "数据位置").Bold()
 		})
 		if a.dataDir == "" {
-			ui.Text(c, "无法获取数据目录。").TextColor(t.TextMuted)
+			noticePanel(c, "无法获取数据目录。", t.Danger)
 		} else {
-			aboutRow(c, "配置", filepath.Join(a.dataDir, "config.json"))
-			aboutRow(c, "快照", filepath.Join(a.dataDir, "snapshots"))
+			ui.Form(c, func() {
+				ui.Field(c, "配置", func() {
+					ui.Text(c, filepath.Join(a.dataDir, "config.json")).MinWidth(0).SingleLine()
+				})
+				ui.Field(c, "快照", func() {
+					ui.Text(c, filepath.Join(a.dataDir, "snapshots")).MinWidth(0).SingleLine()
+				})
+			})
 		}
-		ui.Text(c, "快照只保存在本机和你的 WebDAV 网盘，不经过任何第三方服务。").TextColor(t.TextMuted)
-		ui.Text(c, "加密密钥只保存在本机。换机恢复时需要填写同一密钥，否则云端快照无法解密。").TextColor(t.TextMuted)
+		ui.Text(c, "快照只保存在本机和你的 WebDAV 网盘，不经过任何第三方服务。").
+			FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+		ui.Text(c, "加密密钥只保存在本机。换机恢复时需要填写同一密钥，否则云端快照无法解密。").
+			FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 	})
 }
 
@@ -786,11 +825,11 @@ func (a *app) contentSummaryCard(c *ui.Context) {
 		})
 		switch {
 		case len(a.sources) == 0:
-			ui.Text(c, "正在检测本机目录…").TextColor(t.TextMuted)
+			noticePanel(c, "正在检测本机目录…", t.TextMuted)
 		case total == 0:
-			ui.Text(c, "本机未检测到可备份的配置。").TextColor(t.TextMuted)
+			noticePanel(c, "本机未检测到可备份的配置。", t.Danger)
 		default:
-			ui.Text(c, fmt.Sprintf("已选 %d / %d 项", on, total))
+			ui.Text(c, fmt.Sprintf("已选 %d / %d 项", on, total)).FontSize(t.FontSize - 2)
 			if len(names) > 0 {
 				// 用可换行的 chip 行完整展示，每个来源名整体不拆开；
 				// 不用 SingleLine：那会把内容截成省略号。
@@ -824,18 +863,23 @@ func (a *app) backupPage(c *ui.Context) {
 			accentBar(c)
 			ui.Text(c, "自动备份").Bold()
 		})
-		ui.Text(c, "软件运行期间，到达间隔且当前没有任务时自动执行一次备份。").TextColor(t.TextMuted)
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			auto := a.cfg.AutoBackup
-			if ui.Checkbox(c, &auto, "开启自动备份").Changed() {
-				a.cfg.AutoBackup = auto
-				a.persistAuto()
-			}
-			if ui.Select(c, &a.autoHours, autoHourOptions).Height(34).Disabled(!a.cfg.AutoBackup).Changed() {
-				a.persistAuto()
-			}
+		ui.Form(c, func() {
+			ui.Field(c, "启用", func() {
+				auto := a.cfg.AutoBackup
+				if ui.Switch(c, &auto).Changed() {
+					a.cfg.AutoBackup = auto
+					a.persistAuto()
+				}
+				fieldHint(c, "软件运行期间，到达间隔且当前没有任务时自动备份一次。")
+			})
+			ui.Field(c, "间隔", func() {
+				if ui.Select(c, &a.autoHours, autoHourOptions).Width(160).
+					Disabled(!a.cfg.AutoBackup).Changed() {
+					a.persistAuto()
+				}
+			})
 		})
-		ui.Text(c, "上次恢复："+restoreAgoLabel(a.cfg.LastRestore)).TextColor(t.TextMuted)
+		ui.Text(c, "上次恢复："+restoreAgoLabel(a.cfg.LastRestore)).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 	})
 }
 
@@ -859,13 +903,12 @@ func (a *app) snapshotsCard(c *ui.Context) {
 
 		switch {
 		case a.remoteTargetChanged():
-			ui.Text(c, "WebDAV 目标已修改，保存配置后会自动刷新云端列表；当前不显示其他服务器上的快照。").
-				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+			noticePanel(c, "WebDAV 目标已修改，保存配置后会自动刷新云端列表；当前不显示其他服务器上的快照。", t.TextMuted)
 		case a.remoteErr != "":
-			ui.Text(c, "云端列表暂时无法获取："+a.remoteErr).FontSize(t.FontSize - 2).TextColor(t.Danger)
+			noticePanel(c, "云端列表暂时无法获取："+a.remoteErr, t.Danger)
 		}
 		if len(rows) == 0 {
-			ui.Text(c, "还没有快照，点右上角「立即备份」生成第一份。").TextColor(t.TextMuted)
+			noticePanel(c, "还没有快照，点右上角「立即备份」生成第一份。", t.TextMuted)
 		} else {
 			ui.Column(c).Fill().Gap(2).Children(func() {
 				for i, r := range rows {
@@ -902,66 +945,73 @@ func (a *app) aboutPage(c *ui.Context) {
 			brandMark(c, 44)
 			ui.Column(c).Gap(1).Children(func() {
 				ui.Text(c, config.DisplayName).FontSize(t.FontSize + 3).Bold()
-				ui.Text(c, "版本与更新").FontSize(t.FontSize - 1).TextColor(t.TextMuted)
+				ui.Text(c, "版本与更新").FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 			})
 		})
 		ui.Divider(c)
 
-		// 更新源与版本号、更新状态、按钮分行展示，切换来源会重新检查。
-		ui.Row(c).Fill().AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Text(c, "更新源").Width(aboutLabelWidth).TextColor(t.TextMuted)
-			if ui.Segmented(c, &a.updateSourceIdx, "GitHub", "Gitcode").
-				Disabled(a.updateChecking || a.updateDlgOpen).Changed() {
-				a.switchUpdateSource()
-			}
-		})
-
-		// 版本号、更新状态与按钮排在同一行，状态文字与版本号之间留出间距。
-		ui.Row(c).Fill().AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Text(c, "版本").Width(aboutLabelWidth).TextColor(t.TextMuted)
-			ui.Text(c, appVersion)
-			color := t.TextMuted
-			if a.updateAvailable {
-				color = t.Accent
-			}
-			if a.updateErr != "" {
-				color = t.Danger
-			}
-			status := a.updateStatusText()
-			if a.updateErr != "" {
-				// 错误详情可能很长，这里只放简短结论，完整原因另起一行。
-				status = "检查失败"
-			}
-			ui.Text(c, status).TextColor(color).SingleLine()
-			ui.Button(c, "检测更新").Disabled(a.updateChecking || a.updateDlgOpen).OnClick(func() {
-				a.checkUpdate(true)
-			})
-			if a.updateAvailable {
-				ui.PrimaryButton(c, "下载并安装").Disabled(a.updateDlgOpen || a.busy || a.restoring).OnClick(func() {
-					a.askUpdate = true
-					a.win.Invalidate()
+		// 更新源、版本与项目信息用 MyGo 的 Form：标签自动对齐成 macOS 设置风格。
+		ui.Form(c, func() {
+			ui.Field(c, "更新源", func() {
+				// 包一层 Row：Form 的内容列默认横向拉伸，分段控件跟着拉满会很怪。
+				ui.Row(c).Children(func() {
+					if ui.Segmented(c, &a.updateSourceIdx, "GitHub", "Gitcode").
+						Disabled(a.updateChecking || a.updateDlgOpen).Changed() {
+						a.switchUpdateSource()
+					}
 				})
-			}
+			})
+			ui.Field(c, "版本", func() {
+				ui.Column(c).Gap(2).Children(func() {
+					// 版本号、更新状态与按钮排在同一行，状态文字占满剩余宽度并右对齐按钮。
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+						ui.Text(c, appVersion)
+						color := t.TextMuted
+						if a.updateAvailable {
+							color = t.Accent
+						}
+						if a.updateErr != "" {
+							color = t.Danger
+						}
+						status := a.updateStatusText()
+						if a.updateErr != "" {
+							// 错误详情可能很长，这里只放简短结论，完整原因另起一行。
+							status = "检查失败"
+						}
+						ui.Text(c, status).FontSize(t.FontSize - 2).TextColor(color).Grow(1).MinWidth(0).SingleLine()
+						ui.Button(c, "检测更新").Disabled(a.updateChecking || a.updateDlgOpen).OnClick(func() {
+							a.checkUpdate(true)
+						})
+						if a.updateAvailable {
+							ui.PrimaryButton(c, "下载并安装").Disabled(a.updateDlgOpen || a.busy || a.restoring).OnClick(func() {
+								a.askUpdate = true
+								a.win.Invalidate()
+							})
+						}
+					})
+					if a.latestRelease != nil && a.updateAvailable {
+						name := strings.TrimSpace(a.latestRelease.Name)
+						if name != "" && name != a.latestRelease.TagName && displayVersion(name) != displayVersion(a.latestRelease.TagName) {
+							ui.Text(c, name).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+						}
+					}
+				})
+			})
+			ui.Field(c, "构建", func() {
+				ui.Text(c, buildLabel()).MinWidth(0).SingleLine()
+			})
+			ui.Field(c, "技术栈", func() {
+				ui.Text(c, techStackLabel()).MinWidth(0).SingleLine()
+			})
+			ui.Field(c, "开发者", func() {
+				ui.Link(c, developerName, developerURL)
+			})
+			ui.Field(c, "项目地址", func() {
+				ui.Link(c, strings.TrimPrefix(projectURL, "https://"), projectURL)
+			})
 		})
 		if a.updateErr != "" {
-			ui.Text(c, a.updateErr).FontSize(t.FontSize - 2).TextColor(t.Danger)
-		}
-
-		aboutRow(c, "构建", buildLabel())
-		aboutRow(c, "技术栈", techStackLabel())
-		ui.Row(c).Fill().Gap(12).Children(func() {
-			ui.Text(c, "开发者").Width(aboutLabelWidth).TextColor(t.TextMuted)
-			ui.Link(c, developerName, developerURL)
-		})
-		ui.Row(c).Fill().Gap(12).Children(func() {
-			ui.Text(c, "项目地址").Width(aboutLabelWidth).TextColor(t.TextMuted)
-			ui.Link(c, strings.TrimPrefix(projectURL, "https://"), projectURL)
-		})
-		if a.latestRelease != nil && a.updateAvailable {
-			name := strings.TrimSpace(a.latestRelease.Name)
-			if name != "" && name != a.latestRelease.TagName && displayVersion(name) != displayVersion(a.latestRelease.TagName) {
-				ui.Text(c, name).TextColor(t.TextMuted)
-			}
+			noticePanel(c, a.updateErr, t.Danger)
 		}
 
 		ui.Divider(c)
@@ -975,9 +1025,11 @@ func (a *app) aboutPage(c *ui.Context) {
 			accentBar(c)
 			ui.Text(c, "使用流程").Bold()
 		})
-		ui.Text(c, "1. 在「WebDAV 设置」里填入网盘地址与账号。")
-		ui.Text(c, "2. 在「备份内容」里勾选要备份的配置。")
-		ui.Text(c, "3. 点「立即备份」上传；恢复时在同一页的快照列表里选择一份。")
+		ui.Column(c).Fill().Gap(6).Children(func() {
+			stepRow(c, 1, "在「WebDAV 设置」里填入网盘地址与账号。")
+			stepRow(c, 2, "在「备份内容」里勾选要备份的配置。")
+			stepRow(c, 3, "点「立即备份」上传；恢复时在同一页的快照列表里选择一份。")
+		})
 	})
 }
 
@@ -1014,15 +1066,6 @@ func displayVersion(tag string) string {
 		return v.String()
 	}
 	return tag
-}
-
-// aboutRow 是一行键值（概览的数据位置与「关于」页共用）。
-func aboutRow(c *ui.Context, label, value string) {
-	t := c.Theme()
-	ui.Row(c).Fill().Gap(12).Children(func() {
-		ui.Text(c, label).Width(aboutLabelWidth).TextColor(t.TextMuted)
-		ui.Text(c, value).Grow(1).SingleLine()
-	})
 }
 
 // techStackLabel 返回技术栈与运行环境，供「关于」页展示。
@@ -1100,11 +1143,16 @@ func (a *app) snapshotRowView(c *ui.Context, r snapshotRow) {
 	ui.Row(c).Key(r.name).Fill().Gap(10).AlignItems(ui.Center).Padding(6, 0).Children(func() {
 		ui.Column(c).Grow(1).Gap(1).Children(func() {
 			ui.Text(c, snapshotTitle(r.name)).SingleLine()
-			meta := r.location()
-			if m := strings.Join(strings.Fields(r.meta), " · "); m != "" {
-				meta += " · " + m
-			}
-			ui.Text(c, meta).FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				color := t.TextMuted
+				if r.hasRemote {
+					color = t.Accent
+				}
+				statusBadge(c, r.location(), color)
+				if m := strings.Join(strings.Fields(r.meta), " · "); m != "" {
+					ui.Text(c, m).FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
+				}
+			})
 		})
 		if ui.Button(c, "恢复").Disabled(a.busy).Clicked() {
 			a.beginRestore(r.name, !r.hasLocal)
@@ -1359,8 +1407,9 @@ func (a *app) beginRestore(name string, remote bool) {
 // alertsView 渲染确认对话框、操作结果弹窗与轻提示。
 func (a *app) alertsView(c *ui.Context) {
 	if a.pendingToast != "" {
-		c.Toast(a.pendingToast)
+		c.AddToast(ui.Toast{ID: a.pendingToast, Title: a.pendingToast, Description: a.pendingToastDetail})
 		a.pendingToast = ""
+		a.pendingToastDetail = ""
 	}
 	if a.showResult {
 		ui.AlertDialog(c, &a.showResult, a.resultTitle, a.resultMsg, "确定")
@@ -1453,12 +1502,12 @@ func (a *app) autoBackupLoop() {
 		if lastBackupAge(cfg.LastBackup) < interval {
 			continue
 		}
-		msg, err := a.doBackup(context.Background())
+		msg, warnings, err := a.doBackup(context.Background())
 		a.win.Update(func() {
 			if err != nil {
 				a.showDialog("自动备份失败", err.Error())
 			} else {
-				a.toast("自动备份完成：" + msg)
+				a.toastWarn("自动备份完成："+msg, warnings)
 			}
 			a.afterBackupReload()
 			a.refreshRemoteAuto()
@@ -1474,16 +1523,16 @@ func lastBackupAge(s string) time.Duration {
 	return time.Duration(1 << 62)
 }
 
-// doBackup 执行一次备份并返回摘要。供手动上传与自动备份共用。
-func (a *app) doBackup(ctx context.Context) (string, error) {
+// doBackup 执行一次备份并返回摘要与警告。供手动上传与自动备份共用。
+func (a *app) doBackup(ctx context.Context) (string, []string, error) {
 	res, err := a.svc.BackupContext(ctx, nil, nil, nil)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if res.Skipped {
-		return "内容与上次一致，已跳过", nil
+		return "内容与上次一致，已跳过", nil, nil
 	}
-	return fmt.Sprintf("%s（%d 个文件，%s），已上传云端", res.Filename, res.Files, res.Size), nil
+	return fmt.Sprintf("%s（%d 个文件，%s），已上传云端", res.Filename, res.Files, res.Size), res.Warnings, nil
 }
 
 // runSnapshotOp 在后台执行会改动快照列表的操作（备份/删除），结束后同时刷新
@@ -1629,8 +1678,9 @@ func (a *app) backupProgressView(c *ui.Context) {
 				}
 			}
 			ui.Progress(c, value)
-			ui.Text(c, a.backupStatusText()).TextColor(t.TextMuted)
-			ui.Text(c, fmt.Sprintf("已用时 %.0f 秒", time.Since(a.backupStart).Seconds())).TextColor(t.TextMuted)
+			ui.Text(c, a.backupStatusText()).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf("已用时 %.0f 秒", time.Since(a.backupStart).Seconds())).
+				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 			ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Padding(6, 0, 0, 0).Children(func() {
 				ui.Text(c, "取消会中止上传；本地快照可能已经生成，不影响已备份到云端的旧快照。").
 					FontSize(t.FontSize - 2).TextColor(t.TextMuted).Grow(1)
@@ -1711,15 +1761,17 @@ func (a *app) restoreProgressView(c *ui.Context) {
 				}
 			}
 			ui.Progress(c, value)
-			ui.Text(c, a.restoreStatusText()).TextColor(t.TextMuted)
+			ui.Text(c, a.restoreStatusText()).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 			elapsed := time.Since(a.restoreStart)
-			ui.Text(c, fmt.Sprintf("已用时 %.0f 秒", elapsed.Seconds())).TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf("已用时 %.0f 秒", elapsed.Seconds())).
+				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 			switch {
 			case a.restoreCancelling:
-				ui.Text(c, "将在当前条目写完后停止；已写入的文件不会回滚，配置可能不完整。").TextColor(t.Danger)
+				ui.Text(c, "将在当前条目写完后停止；已写入的文件不会回滚，配置可能不完整。").
+					FontSize(t.FontSize - 2).TextColor(t.Danger)
 			case a.restoreStage == "write" && elapsed > restoreTimeout:
 				ui.Text(c, fmt.Sprintf("已超过 %.0f 秒仍未完成，磁盘可能异常；恢复仍在继续，可以关闭窗口或取消。",
-					restoreTimeout.Seconds())).TextColor(t.Danger)
+					restoreTimeout.Seconds())).FontSize(t.FontSize - 2).TextColor(t.Danger)
 			}
 			ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Padding(6, 0, 0, 0).Children(func() {
 				hint := "强制取消可能让配置处于不完整状态，请谨慎操作"
@@ -2021,8 +2073,10 @@ func (a *app) restoreConfirmView(c *ui.Context) {
 	compactModal(c, &a.askRestore, func() {
 		ui.Column(c).Width(460).Gap(8).Children(func() {
 			ui.Text(c, "从"+source+"恢复").Bold().FontSize(15)
-			ui.Text(c, fmt.Sprintf("上传设备：%s　备份时间：%s", device, created)).TextColor(t.TextMuted)
-			ui.Text(c, fmt.Sprintf("包含内容：%s（%d 个文件）", scope, files)).TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf("上传设备：%s　备份时间：%s", device, created)).
+				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf("包含内容：%s（%d 个文件）", scope, files)).
+				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 			switch {
 			case info != nil && info.LocalCached:
 				ui.Text(c, "本地已存有该快照，本次直接使用本地副本，不会再从云端下载。").
@@ -2036,10 +2090,13 @@ func (a *app) restoreConfirmView(c *ui.Context) {
 			}
 			ui.Divider(c)
 			ui.Text(c, "恢复规则").Bold()
-			restoreRule(c, "技能（agents/skills）", "内容不同也覆盖；覆盖前先整体备份原目录")
-			restoreRule(c, "MCP 配置", "只补入本机没有的服务器；同名服务器保留本机设置")
-			restoreRule(c, "其他配置文件", "只补入缺失的文件；同名且已存在的一律不动")
-			restoreRule(c, "CC Switch 配置表", "按主键合并写回数据库，不删除其他数据")
+			ui.Form(c, func() {
+				restoreRule(c, "技能（agents/skills）", "内容不同也覆盖；覆盖前先整体备份原目录")
+				restoreRule(c, "MCP 配置", "只补入本机没有的服务器；同名服务器保留本机设置")
+				restoreRule(c, "其他配置文件", "只补入缺失的文件；同名且已存在的一律不动")
+				restoreRule(c, "目录链接", "本机没有同名条目时按清单重建，已存在则不动")
+				restoreRule(c, "CC Switch 配置表", "按主键合并写回数据库，不删除其他数据")
+			})
 			ui.Row(c).Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
 				if ui.Button(c, "取消").Clicked() {
 					a.askRestore = false
@@ -2056,12 +2113,11 @@ func (a *app) restoreConfirmView(c *ui.Context) {
 	})
 }
 
-// restoreRule 是恢复确认框里的一条规则：左侧对象，右侧实际行为。
+// restoreRule 是恢复确认框里的一条规则：标签是对象，控件位置放实际行为。
 func restoreRule(c *ui.Context, subject, detail string) {
 	t := c.Theme()
-	ui.Row(c).Fill().Gap(10).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, subject).Width(150).Shrink(0)
-		ui.Text(c, detail).Grow(1).TextColor(t.TextMuted)
+	ui.Field(c, subject, func() {
+		ui.Text(c, detail).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 	})
 }
 
@@ -2082,6 +2138,9 @@ func (a *app) startRestoreConfirmed(name string, fromRemote bool, data []byte) {
 			res.Written, res.Overwritten, res.Skipped, res.Failed)
 		if res.MergedItems > 0 {
 			msg += fmt.Sprintf("；合并 MCP %d 个（%d 个文件）", res.MergedItems, res.MergedFiles)
+		}
+		if res.LinksCreated > 0 {
+			msg += fmt.Sprintf("；重建目录链接 %d 个", res.LinksCreated)
 		}
 		if res.SkillsBackup != "" {
 			msg += "；skills 已先备份到 " + res.SkillsBackup
@@ -2139,7 +2198,7 @@ func (a *app) updateProgressView(c *ui.Context) {
 		ui.Column(c).MinWidth(420).Gap(10).Children(func() {
 			ui.Text(c, title).Bold().FontSize(15)
 			ui.Progress(c, a.updateProgressValue())
-			ui.Text(c, a.updateProgressText()).TextColor(t.TextMuted)
+			ui.Text(c, a.updateProgressText()).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 			switch a.updatePhase {
 			case "download":
 				ui.Text(c, "取消会删除已下载的部分，不影响当前程序。").
@@ -2324,7 +2383,7 @@ func (a *app) startBackup() {
 			case res != nil && res.Skipped:
 				a.toast("内容与上次备份一致，已跳过打包上传。")
 			case res != nil:
-				a.toast(fmt.Sprintf("%s（%d 个文件，%s），已上传云端", res.Filename, res.Files, res.Size))
+				a.toastWarn(fmt.Sprintf("%s（%d 个文件，%s），已上传云端", res.Filename, res.Files, res.Size), res.Warnings)
 			}
 			a.afterBackupReload()
 			if err == nil {
@@ -2419,6 +2478,13 @@ func (a *app) showDialog(title, msg string) {
 // toast 设置下一帧要显示的轻提示。
 func (a *app) toast(msg string) {
 	a.pendingToast = msg
+	a.pendingToastDetail = ""
+}
+
+// toastWarn 显示带说明的轻提示：标题是结论，说明补充细节（如未记录的链接）。
+func (a *app) toastWarn(msg string, warnings []string) {
+	a.pendingToast = msg
+	a.pendingToastDetail = strings.Join(warnings, "\n")
 }
 
 func boolOnOff(b bool) string {

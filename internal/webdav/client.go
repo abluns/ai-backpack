@@ -171,6 +171,11 @@ func (c *Client) UploadContextProgress(ctx context.Context, remotePath string, d
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode == http.StatusRequestEntityTooLarge {
+		return fmt.Errorf("上传失败: 快照 %.1f MB 超过服务器允许的单次上传大小（HTTP 413），"+
+			"请调大服务端的上传上限（如 nginx 的 client_max_body_size）或减少备份内容后重试",
+			float64(total)/1024/1024)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("上传失败: HTTP %s", resp.Status)
 	}

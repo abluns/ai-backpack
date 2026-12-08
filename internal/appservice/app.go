@@ -119,6 +119,8 @@ type BackupResult struct {
 	Local    string `json:"local"`
 	// Skipped 表示内容与最近一次成功上传的快照一致，本次没有打包也没有上传。
 	Skipped bool `json:"skipped,omitempty"`
+	// Warnings 是备份成功但值得告知的信息，例如目标在主目录外的链接未被记录。
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // ValidateRemote 校验 WebDAV 配置是否完整。
@@ -272,6 +274,7 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 		Files:    snap.Files,
 		Size:     formatSize(int64(len(snap.Data))),
 		Local:    local,
+		Warnings: snap.Warnings,
 	}, nil
 }
 
@@ -403,6 +406,8 @@ type RestoreResult struct {
 	Failed       int      `json:"failed"`
 	MergedFiles  int      `json:"mergedFiles"`
 	MergedItems  int      `json:"mergedItems"`
+	LinksCreated int      `json:"linksCreated"`
+	LinksSkipped int      `json:"linksSkipped"`
 	Errors       []string `json:"errors"`
 	SkillsBackup string   `json:"skillsBackup"`
 }
@@ -573,6 +578,7 @@ func (a *App) applySnapshot(ctx context.Context, data []byte, key string, onProg
 		Written: r.Written, Overwritten: r.Overwritten,
 		Skipped: r.Skipped, Failed: r.Failed,
 		MergedFiles: r.MergedFiles, MergedItems: r.MergedItems,
+		LinksCreated: r.LinksCreated, LinksSkipped: r.LinksSkipped,
 		Errors: r.Errors, SkillsBackup: r.SkillsBackup,
 	}, err
 }

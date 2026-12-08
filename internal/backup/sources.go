@@ -3,7 +3,6 @@ package backup
 import (
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // 本包把白名单组织为"来源（Source）→ 子项（Part）"两级结构：
@@ -38,106 +37,113 @@ type sourceMeta struct {
 // sources 是来源元信息，顺序即界面显示顺序。
 var sources = []sourceMeta{
 	{
-		id: "agents", title: "Skills 技能库", desc: ".agents/skills 技能实体源（唯一真身，各 IDE 里都是链接）",
+		id: "agents", title: "Skills 技能库 (~/.agents/skills)", desc: "跨工具共享的技能文件",
 		parts: map[string]string{
-			partAgentsSkills: "技能文件",
-			"agents.assets":  "技能内的字体与图片（体积大，可取消勾选）",
+			partAgentsSkills: "技能文件（SKILL.md）",
+			"agents.assets":  "技能素材（字体与图片）",
 		},
 	},
 	{
-		id: "claude", title: "Claude Code", desc: "全局配置、插件、自定义命令与项目记忆",
+		id: "claude", title: "Claude Code (~/.claude)", desc: "全局配置、规则、命令、技能与项目记忆",
 		parts: map[string]string{
-			"claude.config":   "全局配置（CLAUDE.md、settings.json、插件清单、钩子）",
-			"claude.commands": "自定义命令、代理与输出样式",
-			"claude.memory":   "项目记忆（projects/*/memory）",
+			"claude.config":   "配置与凭据（CLAUDE.md、settings.json、rules、hooks）",
+			"claude.commands": "命令与资源（agents、commands、themes、skills、workflows）",
+			"claude.memory":   "项目记忆（projects/*/memory、agent-memory）",
 		},
 	},
 	{
-		id: "codex", title: "Codex", desc: "AGENTS.md、config.toml 与登录凭证",
-		parts: map[string]string{"codex.config": "配置与凭证"},
+		id: "claudedesktop", title: "Claude Desktop (~/AppData/Roaming/Claude)", desc: "桌面版 MCP 配置",
+		parts: map[string]string{"claudedesktop.config": "MCP 配置（claude_desktop_config.json）"},
 	},
 	{
-		id: "hermes", title: "Hermes", desc: "config.yaml 与长期记忆",
+		id: "codex", title: "Codex (~/.codex)", desc: "配置、规则、代理、提示词、凭据与记忆",
+		parts: map[string]string{"codex.config": "配置与记忆（config.toml、auth.json、rules、agents、prompts、memories）"},
+	},
+	{
+		id: "hermes", title: "Hermes (~/.hermes)", desc: "配置、凭据、技能、定时任务与长期记忆",
 		parts: map[string]string{
-			"hermes.config": "配置",
-			"hermes.memory": "记忆（memories/）",
+			"hermes.config": "配置与文件（config.yaml、.env、auth.json、skills、cron、profiles）",
+			"hermes.memory": "长期记忆（memories）",
 		},
 	},
 	{
-		id: "opencode", title: "OpenCode", desc: "AGENTS.md、opencode.json 等配置与插件",
+		id: "opencode", title: "OpenCode (~/.config/opencode)", desc: "配置、代理、命令、技能与主题",
 		parts: map[string]string{
-			"opencode.config":  "配置、代理、命令与主题",
-			"opencode.plugins": "插件",
+			"opencode.config": "配置与文件（opencode.json、agents、commands、skills、themes）",
 		},
 	},
 	{
-		id: "zcode", title: "ZCode", desc: "CLI 配置与记忆",
+		id: "zcode", title: "ZCode (~/.zcode)", desc: "CLI 与 provider 配置、技能与项目记忆",
 		parts: map[string]string{
-			"zcode.config": "配置",
-			"zcode.memory": "记忆（cli/memories）",
+			"zcode.config": "配置与技能（cli/config.json、v2/config.json、provider_config.json、credentials.json、skills）",
+			"zcode.memory": "项目记忆（cli/memories）",
 		},
 	},
 	{
-		id: "workbuddy", title: "WorkBuddy", desc: "MCP 配置、SOUL/MEMORY 等与个人目录",
+		id: "workbuddy", title: "WorkBuddy (~/.workbuddy)", desc: "设置、MCP、记忆、技能与团队",
 		parts: map[string]string{
-			"workbuddy.config": "MCP 配置（mcp.json）",
-			"workbuddy.memory": "记忆与个人目录（SOUL.md、MEMORY.md、user-*-personal 等）",
+			"workbuddy.config": "设置与文件（settings.json、mcp.json、skills、experts、teams、automations）",
+			"workbuddy.memory": "记忆与个人目录（SOUL.md、MEMORY.md、user-*-personal）",
 		},
 	},
 	{
-		id: "copilot", title: "Copilot", desc: "config.json 与 MCP 配置",
-		parts: map[string]string{"copilot.config": "配置"},
+		id: "copilot", title: "Copilot CLI (~/.copilot)", desc: "设置、指令、MCP 与技能",
+		parts: map[string]string{"copilot.config": "配置与文件（settings.json、instructions、skills）"},
 	},
 	{
-		id: "codebuddy", title: "CodeBuddy", desc: "MCP 配置",
-		parts: map[string]string{"codebuddy.config": "MCP 配置"},
+		id: "codebuddy", title: "CodeBuddy (~/.codebuddy)", desc: "设置、指令、规则、MCP 与技能",
+		parts: map[string]string{"codebuddy.config": "配置与文件（settings.json、CODEBUDDY.md、rules、skills）"},
 	},
 	{
-		id: "ccswitch", title: "CC Switch", desc: "settings.json 与账号映射（不含会话数据库）",
-		parts: map[string]string{"ccswitch.config": "配置"},
+		id: "ccswitch", title: "CC Switch (~/.cc-switch)", desc: "设备设置、登录凭据、技能与配置表",
+		parts: map[string]string{"ccswitch.config": "配置与凭据（settings.json、登录凭据、skills；配置表单独导出）"},
 	},
 	{
-		id: "misc", title: "全局工具", desc: ".mcp.json、.gitconfig、.npmrc",
-		parts: map[string]string{"misc.global": "全局配置文件"},
+		id: "misc", title: "全局工具 (~/.mcp.json)", desc: "MCP、Git 与 npm 的全局配置",
+		parts: map[string]string{"misc.global": "全局配置（.mcp.json、.gitconfig、.npmrc、git/config）"},
 	},
 	{
-		id: "vscode", title: "VS Code", desc: "用户设置、快捷键、代码片段与 MCP 配置（含 Insiders）",
-		parts: map[string]string{"vscode.config": "用户设置与片段"},
+		id: "vscode", title: "VS Code (~/AppData/Roaming/Code/User)", desc: "用户设置、快捷键、代码片段与 MCP",
+		parts: map[string]string{"vscode.config": "用户设置与片段（settings.json、keybindings.json、mcp.json、snippets）"},
 	},
 	{
-		id: "grok", title: "Grok Build", desc: "TUI 配置、规则与命令（原 Cursor CLI）",
-		parts: map[string]string{"grok.config": "配置、规则与命令"},
+		id: "grok", title: "Grok Build (~/.grok)", desc: "配置、凭据、规则、技能与工作流",
+		parts: map[string]string{"grok.config": "配置与文件（config.toml、pager.toml、sandbox.toml、auth.json、rules、skills、agents、hooks）"},
 	},
 	{
-		id: "gemini", title: "Gemini CLI", desc: "settings.json 与 GEMINI.md",
-		parts: map[string]string{"gemini.config": "配置与记忆"},
+		id: "gemini", title: "Gemini CLI (~/.gemini)", desc: "配置、环境变量、策略与凭据",
+		parts: map[string]string{"gemini.config": "配置与文件（settings.json、GEMINI.md、.env、commands、skills、agents、policies）"},
 	},
 	{
-		id: "agy", title: "Antigravity", desc: "~/.gemini 下 CLI 配置、全局 MCP、规则与凭据",
-		parts: map[string]string{"agy.config": "配置与凭据"},
+		id: "agy", title: "Antigravity (~/.gemini)", desc: "CLI 与全局配置、规则、技能与凭据",
+		parts: map[string]string{"agy.config": "配置与文件（antigravity-cli、config、AGENTS.md、skills）"},
 	},
 	{
-		id: "qwen", title: "Qwen Code", desc: "settings.json 与 QWEN.md",
-		parts: map[string]string{"qwen.config": "配置与记忆"},
-	},
-	{
-		id: "openclaw", title: "OpenClaw", desc: "全局配置、凭据、Agent 配置与技能",
-		parts: map[string]string{"openclaw.config": "配置与凭据"},
-	},
-	{
-		id: "pi", title: "Pi", desc: "MCP 配置（技能走 Skills 技能库）",
-		parts: map[string]string{"pi.config": "MCP 配置"},
-	},
-	{
-		id: "omp", title: "Oh My Pi", desc: "omp 全局配置、MCP、规则、自定义命令与 profile",
+		id: "qoder", title: "Qoder CLI (~/.qoder-cn)", desc: "全局配置、规则、命令、技能与记忆",
 		parts: map[string]string{
-			"omp.config": "配置与 MCP",
-			"omp.rules":  "规则、命令与提示词",
+			"qoder.config":     "配置与规则（settings.json、AGENTS.md、rules）",
+			"qoder.extensions": "命令与资源（commands、agents、skills、output-styles、workflows）",
+			"qoder.memory":     "项目记忆（projects/*/memory）",
 		},
 	},
 	{
-		id: "dsh", title: "DSH Harness", desc: "profiles 配置与登录凭证",
-		parts: map[string]string{"dsh.config": "配置与凭证"},
+		id: "openclaw", title: "OpenClaw (~/.openclaw)", desc: "配置、凭据、工作区与技能",
+		parts: map[string]string{"openclaw.config": "配置与工作区（openclaw.json、secrets.json、credentials、workspace、skills）"},
+	},
+	{
+		id: "pi", title: "Pi (~/.pi/agent)", desc: "配置、凭据、规则与技能",
+		parts: map[string]string{"pi.config": "配置与文件（settings.json、auth.json、AGENTS.md、skills、prompts、themes）"},
+	},
+	{
+		id: "omp", title: "Oh My Pi (~/.omp/agent)", desc: "配置、MCP、规则、技能与 profile",
+		parts: map[string]string{
+			"omp.config": "配置与文件（config.yml、models.yml、mcp.json、profiles）",
+			"omp.rules":  "规则与命令（AGENTS.md、RULES.md、commands、prompts、rules、skills）",
+		},
+	},
+	{
+		id: "dsh", title: "DSH Harness (~/.dsh)", desc: "设置、profile、技能与凭据",
+		parts: map[string]string{"dsh.config": "配置与凭证（settings.yaml、.env、.credentials.yaml、profiles、skills）"},
 	},
 }
 
@@ -253,18 +259,6 @@ func partFound(home, part string) bool {
 			continue
 		}
 		dir := filepath.Join(home, filepath.FromSlash(r.src))
-		if r.prefix != "" {
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				continue
-			}
-			for _, e := range entries {
-				if !e.IsDir() && strings.HasPrefix(e.Name(), r.prefix) {
-					return true
-				}
-			}
-			continue
-		}
 		if _, err := os.Lstat(dir); err == nil {
 			return true
 		}

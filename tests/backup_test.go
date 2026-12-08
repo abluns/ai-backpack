@@ -3,34 +3,39 @@ package tests
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/abluns/ai-backpack/internal/backup"
+	"github.com/abluns/ai-backpack/internal/restore"
 )
 
 func makeFakeHome(t *testing.T, home string) {
 	t.Helper()
 	files := map[string]string{
-		".agents/skills/code-review/SKILL.md":     "skill v2",
-		".agents/skills/tdd/SKILL.md":             "tdd skill",
-		".claude/CLAUDE.md":                       "claude rules",
-		".claude/settings.json":                   `{"theme":"dark"}`,
-		".claude/commands/commit.md":              "commit cmd",
-		".claude/projects/proj1/memory/MEMORY.md": "project memory",
-		".claude/projects/proj1/memory/detail.md": "detail memory",
-		".claude/projects/proj1/session.jsonl":    "should be excluded",
-		".claude/skills/code-review":              "LINK TARGET",
-		".codex/AGENTS.md":                        "codex rules",
-		".config/opencode/opencode.json":          `{}`,
-		".config/opencode/plugins/rtk.ts":         "plugin",
-		".mcp.json":                               `{"mcp":1}`,
-		".cc-switch/settings.json":                `{}`,
-		".workbuddy/SOUL.md":                      "soul",
-		".workbuddy/user-abc-personal/MEMORY.md":  "personal memory",
-		".hermes/memories/MEMORY.md":              "hermes memory",
+		".agents/skills/code-review/SKILL.md":               "skill v2",
+		".agents/skills/tdd/SKILL.md":                       "tdd skill",
+		".claude/CLAUDE.md":                                 "claude rules",
+		".claude/settings.json":                             `{"theme":"dark"}`,
+		".claude/commands/commit.md":                        "commit cmd",
+		".claude/projects/proj1/memory/MEMORY.md":           "project memory",
+		".claude/projects/proj1/memory/detail.md":           "detail memory",
+		".claude/projects/proj1/session.jsonl":              "should be excluded",
+		".claude/skills/code-review":                        "LINK TARGET",
+		".codex/AGENTS.md":                                  "codex rules",
+		".config/opencode/opencode.json":                    `{}`,
+		".mcp.json":                                         `{"mcp":1}`,
+		".cc-switch/settings.json":                          `{}`,
+		".workbuddy/SOUL.md":                                "soul",
+		".workbuddy/plugins/installed_plugins.json":         `{"plugins":{"a@m":[]}}`,
+		".workbuddy/plugins/marketplaces/demo/bin/tool.exe": "marketplace binary",
+		".workbuddy/user-abc-personal/MEMORY.md":            "personal memory",
+		".hermes/memories/MEMORY.md":                        "hermes memory",
 	}
 	for rel, content := range files {
 		p := filepath.Join(home, filepath.FromSlash(rel))
@@ -67,7 +72,6 @@ func TestCollectRules(t *testing.T) {
 		"claude/projects/proj1/memory/detail.md",
 		"codex/AGENTS.md",
 		"opencode/opencode.json",
-		"opencode/plugins/rtk.ts",
 		"mcp.json",
 		"cc-switch/settings.json",
 		"workbuddy/SOUL.md",
@@ -82,6 +86,7 @@ func TestCollectRules(t *testing.T) {
 
 	excluded := []string{
 		"claude/projects/proj1/session.jsonl",
+		"workbuddy/plugins/marketplaces/demo/bin/tool.exe",
 	}
 	for _, p := range excluded {
 		if got[p] {
@@ -91,6 +96,419 @@ func TestCollectRules(t *testing.T) {
 	for snap := range got {
 		if bytes.Contains([]byte(snap), []byte("skills-link")) {
 			t.Errorf("链接被备份: %s", snap)
+		}
+	}
+}
+
+func TestCollectSkipsWindowsJunction(t *testing.T) {
+	home, _ := makeJunctionHome(t)
+
+	files, err := backup.Collect(home)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	found := false
+	for _, f := range files {
+		if strings.HasPrefix(f.Snap, "claude/skills/") {
+			t.Errorf("junction 内容被当作普通文件: %s", f.Snap)
+		}
+		if f.Snap == "agents/skills/ask-matt/SKILL.md" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("缺少真实技能文件 agents/skills/ask-matt/SKILL.md")
+	}
+}
+
+// makeJunctionHome 造一个「技能真身 + 目录 junction」的主目录，返回 junction 路径。
+func makeJunctionHome(t *testing.T) (home, link string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Skip("仅验证 Windows 目录 junction")
+	}
+	home = t.TempDir()
+	target := filepath.Join(home, ".agents", "skills", "ask-matt")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "SKILL.md"), []byte("skill"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(home, ".claude", "skills")
+	if err := os.MkdirAll(linkDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link = filepath.Join(linkDir, "ask-matt")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Skipf("无法创建 junction: %v (%s)", err, out)
+	}
+	return home, link
+}
+
+// 收集时把 junction 记成链接条目：目标相对主目录。
+func TestCollectRecordsJunctionLink(t *testing.T) {
+	home, _ := makeJunctionHome(t)
+
+	res, err := backup.CollectSelected(home, nil)
+	if err != nil {
+		t.Fatalf("CollectSelected: %v", err)
+	}
+	var got *backup.Link
+	for i := range res.Links {
+		if res.Links[i].Path == "claude/skills/ask-matt" {
+			got = &res.Links[i]
+		}
+	}
+	if got == nil {
+		t.Fatalf("未记录 junction: %+v", res.Links)
+	}
+	if got.Target != ".agents/skills/ask-matt" {
+		t.Errorf("目标 = %q，期望 .agents/skills/ask-matt", got.Target)
+	}
+}
+
+// 换机恢复：目标不存在时按清单重建 junction，内容可透过链接读到。
+func TestRestoreRebuildsJunction(t *testing.T) {
+	src, _ := makeJunctionHome(t)
+
+	snap, err := backup.Build(src, "", nil)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	plain, err := restore.OpenSnapshot(snap.Data, "")
+	if err != nil {
+		t.Fatalf("OpenSnapshot: %v", err)
+	}
+	dst := t.TempDir()
+	res, err := restore.Restore(context.Background(), plain, dst, nil)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if res.LinksCreated != 1 {
+		t.Fatalf("重建链接数 = %d，期望 1（错误: %v）", res.LinksCreated, res.Errors)
+	}
+	link := filepath.Join(dst, ".claude", "skills", "ask-matt")
+	target, err := os.Readlink(link)
+	if err != nil {
+		t.Fatalf("Readlink: %v", err)
+	}
+	if target != filepath.Join(dst, ".agents", "skills", "ask-matt") {
+		t.Errorf("链接目标 = %q，期望指向新主目录", target)
+	}
+	if data, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(data) != "skill" {
+		t.Errorf("透过链接读取失败: %q %v", data, err)
+	}
+}
+
+// 本机已有同名条目时不重建链接，避免覆盖用户自己的目录。
+func TestRestoreKeepsExistingLink(t *testing.T) {
+	src, _ := makeJunctionHome(t)
+
+	snap, err := backup.Build(src, "", nil)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	plain, err := restore.OpenSnapshot(snap.Data, "")
+	if err != nil {
+		t.Fatalf("OpenSnapshot: %v", err)
+	}
+	dst := t.TempDir()
+	// 本机已有一个真实的同名目录，恢复不应动它。
+	existing := filepath.Join(dst, ".claude", "skills", "ask-matt")
+	if err := os.MkdirAll(existing, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(existing, "local.md"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := restore.Restore(context.Background(), plain, dst, nil)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if res.LinksCreated != 0 || res.LinksSkipped != 1 {
+		t.Errorf("linksCreated=%d linksSkipped=%d，期望 0 / 1", res.LinksCreated, res.LinksSkipped)
+	}
+	if _, err := os.Lstat(existing); err != nil {
+		t.Fatalf("本机目录被破坏: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(existing, "local.md")); err != nil || string(data) != "mine" {
+		t.Errorf("本机内容被改动: %q %v", data, err)
+	}
+}
+
+// 插件与扩展属于各 IDE 的安装行为：任何层级的 plugins/plugin/extensions 目录都不进快照，
+// 清单文件同样跳过。用例全部放在白名单递归目录内部，确保断言真正生效。
+func TestPluginsAndExtensionsNeverBackedUp(t *testing.T) {
+	home := t.TempDir()
+	files := map[string]string{
+		// opencode 的 agents 是递归白名单目录，其内的 plugins 子目录必须被跳过。
+		".config/opencode/agents/reviewer.md":            "agent",
+		".config/opencode/agents/plugins/x.js":           "plugin",
+		".config/opencode/agents/vendor/plugin/deep.js":  "nested plugin dir",
+		".config/opencode/agents/vendor/extensions/e.js": "nested ext dir",
+		// 技能目录下的 extensions 同理。
+		".agents/skills/demo/SKILL.md":        "skill",
+		".agents/skills/demo/extensions/y.js": "ext",
+		// WorkBuddy 个人目录是独立遍历路径，曾经漏掉目录级排除。
+		".workbuddy/user-abc-personal/MEMORY.md":              "memory",
+		".workbuddy/user-abc-personal/plugins/z.js":           "plugin",
+		".workbuddy/user-abc-personal/installed_plugins.json": `{"plugins":{}}`,
+	}
+	for rel, content := range files {
+		p := filepath.Join(home, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	filesOut, err := backup.Collect(home)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	got := make(map[string]bool, len(filesOut))
+	for _, f := range filesOut {
+		got[f.Snap] = true
+	}
+	for _, want := range []string{
+		"opencode/agents/reviewer.md",
+		"agents/skills/demo/SKILL.md",
+		"workbuddy/personal/MEMORY.md",
+	} {
+		if !got[want] {
+			t.Errorf("同级正常文件应备份: %s", want)
+		}
+	}
+	for _, unwanted := range []string{
+		"opencode/agents/plugins/x.js",
+		"opencode/agents/vendor/plugin/deep.js",
+		"opencode/agents/vendor/extensions/e.js",
+		"agents/skills/demo/extensions/y.js",
+		"workbuddy/personal/plugins/z.js",
+		"workbuddy/personal/installed_plugins.json",
+	} {
+		if got[unwanted] {
+			t.Errorf("不应备份 %s", unwanted)
+		}
+	}
+}
+
+// 插件市场缓存、扫描时间戳、字节码缓存与含绝对路径的插件清单都不进快照。
+func TestExcludedCachesAndState(t *testing.T) {
+	home := t.TempDir()
+	files := map[string]string{
+		".workbuddy/plugins/.last_inuse_sweep":              "1796604629616",
+		".workbuddy/plugins/installed_plugins.json":         `{"plugins":{}}`,
+		".workbuddy/plugins/known_marketplaces.json":        `{"m":{"installLocation":"C:\\Users\\x"}}`,
+		".workbuddy/plugins/configured-plugins.json":        `{"version":1}`,
+		".workbuddy/plugins/marketplaces/demo/bin/tool.exe": "binary",
+		".workbuddy/teams/dev/config.json":                  `{"name":"dev"}`,
+		".workbuddy/teams/dev/inboxes/lead.json":            `[{"text":"chat"}]`,
+		".workbuddy/user-abc-personal/workspace-state.json": `{"onboardingCompletedAt":"2026-07-25T13:54:36Z"}`,
+		".agents/skills/demo/scripts/__pycache__/core.pyc":  "bytecode",
+		".agents/skills/demo/SKILL.md":                      "skill",
+	}
+	for rel, content := range files {
+		p := filepath.Join(home, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	collected, err := backup.Collect(home)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	got := make(map[string]bool, len(collected))
+	for _, f := range collected {
+		got[f.Snap] = true
+	}
+	for _, want := range []string{
+		"workbuddy/teams/dev/config.json",
+		"agents/skills/demo/SKILL.md",
+	} {
+		if !got[want] {
+			t.Errorf("缺少备份项 %s", want)
+		}
+	}
+	for _, unwanted := range []string{
+		"workbuddy/plugins/.last_inuse_sweep",
+		"workbuddy/plugins/installed_plugins.json",
+		"workbuddy/plugins/known_marketplaces.json",
+		"workbuddy/plugins/configured-plugins.json",
+		"workbuddy/teams/dev/inboxes/lead.json",
+		"workbuddy/personal/workspace-state.json",
+		"workbuddy/plugins/marketplaces/demo/bin/tool.exe",
+		"agents/skills/demo/scripts/__pycache__/core.pyc",
+	} {
+		if got[unwanted] {
+			t.Errorf("不应备份 %s", unwanted)
+		}
+	}
+}
+
+// 清单里的链接目标越界时拒绝重建，不写到主目录之外。
+func TestRestoreRejectsLinkOutsideHome(t *testing.T) {
+	home := t.TempDir()
+	// 手工构造一个目标指向主目录之外的清单。
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	snapDir := t.TempDir()
+	zipPath := filepath.Join(snapDir, "snap.zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := backup.Manifest{
+		Version: backup.ManifestVersion,
+		Links:   []backup.Link{{Path: "claude/skills/evil", Target: "../../evil"}},
+		Entries: []backup.Entry{},
+	}
+	data, err := backup.EncodeManifest(&manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := restore.Restore(context.Background(), raw, home, nil)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if res.LinksCreated != 0 {
+		t.Errorf("越界链接不应被创建，linksCreated=%d", res.LinksCreated)
+	}
+	if res.Failed == 0 {
+		t.Error("越界链接应记为失败")
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".claude", "skills", "evil")); !os.IsNotExist(err) {
+		t.Errorf("越界链接被创建了: %v", err)
+	}
+}
+
+// 目标在主目录之外的链接不记录，但要作为警告暴露出来，避免静默丢失。
+func TestCollectWarnsOnLinkOutsideHome(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("仅验证 Windows 目录 junction")
+	}
+	home := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(home, ".claude", "skills")
+	if err := os.MkdirAll(linkDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J",
+		filepath.Join(linkDir, "outside"), outside).CombinedOutput(); err != nil {
+		t.Skipf("无法创建 junction: %v (%s)", err, out)
+	}
+
+	snap, err := backup.Build(home, "", nil)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if len(snap.Warnings) != 1 {
+		t.Fatalf("警告 = %v，期望 1 条", snap.Warnings)
+	}
+	if !strings.Contains(snap.Warnings[0], "claude/skills/outside") {
+		t.Errorf("警告未指明链接: %s", snap.Warnings[0])
+	}
+}
+
+// 白名单入口本身是指向主目录外的 junction 时，链接无法重建，
+// 必须跟随目标收集内容，不能让技能整目录静默丢失。
+func TestSkillsJunctionOutsideHomeStillBackedUp(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("仅验证 Windows 目录 junction")
+	}
+	home := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "skills-real")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "SKILL.md"), []byte("skill"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J",
+		filepath.Join(home, ".agents", "skills"), outside).CombinedOutput(); err != nil {
+		t.Skipf("无法创建 junction: %v (%s)", err, out)
+	}
+
+	files, err := backup.Collect(home)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	got := make(map[string]bool, len(files))
+	for _, f := range files {
+		got[f.Snap] = true
+	}
+	if !got["agents/skills/SKILL.md"] {
+		t.Errorf("主目录外的技能真身未备份，内容会丢失: %v", got)
+	}
+}
+
+// ZCode 的 v2 配置与凭据必须收集：它们是真实存在的用户配置。
+func TestZCodeV2ConfigCollected(t *testing.T) {
+	home := t.TempDir()
+	for _, rel := range []string{
+		".zcode/v2/config.json",
+		".zcode/v2/provider_config.json",
+		".zcode/v2/credentials.json",
+	} {
+		p := filepath.Join(home, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	files, err := backup.Collect(home)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	got := make(map[string]bool, len(files))
+	for _, f := range files {
+		got[f.Snap] = true
+	}
+	for _, want := range []string{
+		"zcode/v2/config.json",
+		"zcode/v2/provider_config.json",
+		"zcode/v2/credentials.json",
+	} {
+		if !got[want] {
+			t.Errorf("缺少备份项 %s", want)
 		}
 	}
 }
@@ -143,26 +561,38 @@ func TestBuildEncrypted(t *testing.T) {
 func TestLocalPathMapping(t *testing.T) {
 	home := `C:\Users\NewUser`
 	cases := map[string]string{
-		"agents/skills/tdd/SKILL.md":   filepath.Join(home, ".agents", "skills", "tdd", "SKILL.md"),
-		"claude/CLAUDE.md":             filepath.Join(home, ".claude", "CLAUDE.md"),
-		"opencode/opencode.json":       filepath.Join(home, ".config", "opencode", "opencode.json"),
-		"mcp.json":                     filepath.Join(home, ".mcp.json"),
-		"cc-switch/settings.json":      filepath.Join(home, ".cc-switch", "settings.json"),
-		"workbuddy/personal/MEMORY.md": filepath.Join(home, ".workbuddy", "personal", "MEMORY.md"),
-		"grok/config.toml":             filepath.Join(home, ".grok", "config.toml"),
-		"gemini/settings.json":         filepath.Join(home, ".gemini", "settings.json"),
-		"qwen/QWEN.md":                 filepath.Join(home, ".qwen", "QWEN.md"),
-		"openclaw/openclaw.json":       filepath.Join(home, ".openclaw", "openclaw.json"),
+		"agents/skills/tdd/SKILL.md":         filepath.Join(home, ".agents", "skills", "tdd", "SKILL.md"),
+		"claude/CLAUDE.md":                   filepath.Join(home, ".claude", "CLAUDE.md"),
+		"opencode/opencode.json":             filepath.Join(home, ".config", "opencode", "opencode.json"),
+		"mcp.json":                           filepath.Join(home, ".mcp.json"),
+		"cc-switch/settings.json":            filepath.Join(home, ".cc-switch", "settings.json"),
+		"workbuddy/personal/MEMORY.md":       filepath.Join(home, ".workbuddy", "personal", "MEMORY.md"),
+		"grok/config.toml":                   filepath.Join(home, ".grok", "config.toml"),
+		"gemini/settings.json":               filepath.Join(home, ".gemini", "settings.json"),
+		"qoder/AGENTS.md":                    filepath.Join(home, ".qoder-cn", "AGENTS.md"),
+		"qoder/commands/review.md":           filepath.Join(home, ".qoder-cn", "commands", "review.md"),
+		"qoder/projects/demo/memory/note.md": filepath.Join(home, ".qoder-cn", "projects", "demo", "memory", "note.md"),
+		"openclaw/openclaw.json":             filepath.Join(home, ".openclaw", "openclaw.json"),
 		// Antigravity 的配置落在 ~/.gemini/ 下（与 Gemini CLI 共目录）。
 		"antigravity/config/mcp_config.json":        filepath.Join(home, ".gemini", "config", "mcp_config.json"),
 		"antigravity/antigravity-cli/settings.json": filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"),
-		// Zed 已不再备份，但旧快照里的 zed/ 仍应还原到原位置。
-		"zed/settings.json":      filepath.Join(home, ".config", "zed", "settings.json"),
-		"pi/mcp.json":            filepath.Join(home, ".pi", "agent", "mcp.json"),
-		"omp/config.yml":         filepath.Join(home, ".omp", "agent", "config.yml"),
-		"omp/commands/review.md": filepath.Join(home, ".omp", "agent", "commands", "review.md"),
-		"dsh/credentials.yaml":   filepath.Join(home, ".dsh", ".credentials.yaml"),
-		"vscode/settings.json":   filepath.Join(home, "AppData", "Roaming", "Code", "User", "settings.json"),
+		"pi/mcp.json":                   filepath.Join(home, ".pi", "agent", "mcp.json"),
+		"pi/skills/review/SKILL.md":     filepath.Join(home, ".pi", "agent", "skills", "review", "SKILL.md"),
+		"omp/config.yml":                filepath.Join(home, ".omp", "agent", "config.yml"),
+		"omp/commands/review.md":        filepath.Join(home, ".omp", "agent", "commands", "review.md"),
+		"omp/skills/tdd/SKILL.md":       filepath.Join(home, ".omp", "agent", "skills", "tdd", "SKILL.md"),
+		"dsh/credentials.yaml":          filepath.Join(home, ".dsh", ".credentials.yaml"),
+		"dsh/settings.yaml":             filepath.Join(home, ".dsh", "settings.yaml"),
+		"dsh/.env":                      filepath.Join(home, ".dsh", ".env"),
+		"dsh/skills/review/SKILL.md":    filepath.Join(home, ".dsh", "skills", "review", "SKILL.md"),
+		"hermes/.env":                   filepath.Join(home, ".hermes", ".env"),
+		"gemini/.env":                   filepath.Join(home, ".gemini", ".env"),
+		"openclaw/workspace/AGENTS.md":  filepath.Join(home, ".openclaw", "workspace", "AGENTS.md"),
+		"copilot/settings.json":         filepath.Join(home, ".copilot", "settings.json"),
+		"codebuddy/settings.json":       filepath.Join(home, ".codebuddy", "settings.json"),
+		"zcode/v2/provider_config.json": filepath.Join(home, ".zcode", "v2", "provider_config.json"),
+		"cc-switch/skills/x/SKILL.md":   filepath.Join(home, ".cc-switch", "skills", "x", "SKILL.md"),
+		"vscode/settings.json":          filepath.Join(home, "AppData", "Roaming", "Code", "User", "settings.json"),
 	}
 	for snap, want := range cases {
 		got, ok := backup.LocalPath(home, snap)
@@ -198,7 +628,6 @@ func TestCollectSelected(t *testing.T) {
 		"hermes.config":    false,
 		"hermes.memory":    false,
 		"opencode.config":  false,
-		"opencode.plugins": false,
 		"zcode.config":     false,
 		"zcode.memory":     false,
 		"workbuddy.config": false,
@@ -212,7 +641,7 @@ func TestCollectSelected(t *testing.T) {
 		t.Fatalf("CollectSelected: %v", err)
 	}
 	got := make(map[string]bool)
-	for _, f := range files {
+	for _, f := range files.Files {
 		got[f.Snap] = true
 	}
 
@@ -246,8 +675,8 @@ func TestCollectSelected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
-	if len(all) != len(full) {
-		t.Fatalf("nil selection 收集数 %d != 全量 %d", len(all), len(full))
+	if len(all.Files) != len(full) {
+		t.Fatalf("nil selection 收集数 %d != 全量 %d", len(all.Files), len(full))
 	}
 }
 
@@ -301,7 +730,18 @@ func TestCommonIDESources(t *testing.T) {
 		".gemini/settings.json":                      `{}`,
 		".gemini/antigravity-cli/settings.json":      `{}`,
 		".gemini/config/mcp_config.json":             `{}`,
-		".qwen/settings.json":                        `{}`,
+		".qoder-cn/settings.json":                    `{}`,
+		".qoder-cn/AGENTS.md":                        "qoder rules\n",
+		".qoder-cn/rules/testing.md":                 "rule\n",
+		".qoder-cn/commands/review.md":               "review",
+		".qoder-cn/agents/explorer.md":               "agent\n",
+		".qoder-cn/skills/tdd/SKILL.md":              "skill\n",
+		".qoder-cn/output-styles/concise.md":         "style\n",
+		".qoder-cn/workflows/release.md":             "workflow\n",
+		".qoder-cn/memory/MEMORY.md":                 "memory\n",
+		".qoder-cn/projects/demo/memory/MEMORY.md":   "project memory\n",
+		".qoder-cn/projects/demo/memory/notes.md":    "topic\n",
+		".qoder-cn/projects/demo/session.jsonl":      "excluded\n",
 		".pi/agent/mcp.json":                         `{}`,
 		".omp/agent/config.yml":                      "model: x\n",
 		".omp/agent/mcp.json":                        `{}`,
@@ -326,7 +766,7 @@ func TestCommonIDESources(t *testing.T) {
 	for _, s := range infos {
 		byID[s.ID] = s
 	}
-	for _, id := range []string{"grok", "openclaw", "gemini", "agy", "qwen", "pi", "omp", "dsh", "vscode"} {
+	for _, id := range []string{"grok", "openclaw", "gemini", "agy", "qoder", "pi", "omp", "dsh", "vscode"} {
 		s, ok := byID[id]
 		if !ok {
 			t.Fatalf("缺少来源 %s", id)
@@ -344,7 +784,7 @@ func TestCommonIDESources(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := make(map[string]bool)
-	for _, f := range collected {
+	for _, f := range collected.Files {
 		got[f.Snap] = true
 	}
 	want := []string{
@@ -353,7 +793,17 @@ func TestCommonIDESources(t *testing.T) {
 		"gemini/settings.json",
 		"antigravity/antigravity-cli/settings.json",
 		"antigravity/config/mcp_config.json",
-		"qwen/settings.json",
+		"qoder/settings.json",
+		"qoder/AGENTS.md",
+		"qoder/rules/testing.md",
+		"qoder/commands/review.md",
+		"qoder/agents/explorer.md",
+		"qoder/skills/tdd/SKILL.md",
+		"qoder/output-styles/concise.md",
+		"qoder/workflows/release.md",
+		"qoder/memory/MEMORY.md",
+		"qoder/projects/demo/memory/MEMORY.md",
+		"qoder/projects/demo/memory/notes.md",
 		"omp/config.yml",
 		"omp/mcp.json",
 		"omp/commands/review.md",
@@ -368,6 +818,9 @@ func TestCommonIDESources(t *testing.T) {
 			t.Errorf("缺少收集项 %s（实际: %v）", w, got)
 		}
 	}
+	if got["qoder/projects/demo/session.jsonl"] {
+		t.Error("Qoder 会话记录不应进入快照")
+	}
 
 	// 快照路径必须能映射回原位置（新来源的还原对称性）。
 	for _, snap := range want {
@@ -381,16 +834,19 @@ func TestCommonIDESources(t *testing.T) {
 	}
 }
 
-func TestClaudeVariantsAndGitConfig(t *testing.T) {
+func TestClaudeOfficialFilesAndGitConfig(t *testing.T) {
 	home := t.TempDir()
 	files := map[string]string{
-		".claude/CLAUDE.md":                "global",
-		".claude/settings.json":            `{"a":1}`,
-		".claude/settings.json-aiping":     `{"b":2}`,
-		".claude/settings.json-openrouter": `{"c":3}`,
-		".claude/config.json":              `{"d":4}`,
-		".claude/statusline-command.sh":    "ignored",
-		".config/git/ignore":               "*.log\n",
+		".claude/CLAUDE.md":             "global",
+		".claude/settings.json":         `{"a":1}`,
+		".claude/keybindings.json":      `{"b":2}`,
+		".claude/.credentials.json":     `{"token":"x"}`,
+		".claude/rules/testing.md":      "rule",
+		".claude/themes/one.json":       `{}`,
+		".claude/settings.json-aiping":  `{"legacy":true}`,
+		".claude/config.json":           `{"legacy":true}`,
+		".claude/statusline-command.sh": "ignored",
+		".config/git/ignore":            "*.log\n",
 	}
 	for rel, body := range files {
 		p := filepath.Join(home, filepath.FromSlash(rel))
@@ -407,15 +863,16 @@ func TestClaudeVariantsAndGitConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	snaps := make(map[string]bool)
-	for _, f := range got {
+	for _, f := range got.Files {
 		snaps[f.Snap] = true
 	}
 	want := []string{
 		"claude/CLAUDE.md",
 		"claude/settings.json",
-		"claude/settings.json-aiping",
-		"claude/settings.json-openrouter",
-		"claude/config.json",
+		"claude/keybindings.json",
+		"claude/.credentials.json",
+		"claude/rules/testing.md",
+		"claude/themes/one.json",
 		"git/ignore",
 	}
 	for _, w := range want {
@@ -423,8 +880,14 @@ func TestClaudeVariantsAndGitConfig(t *testing.T) {
 			t.Errorf("缺少 %s（实际: %v）", w, snaps)
 		}
 	}
-	if snaps["claude/statusline-command.sh"] {
-		t.Error("前缀规则不应收集 settings.json 之外的文件")
+	for _, absent := range []string{
+		"claude/settings.json-aiping",
+		"claude/config.json",
+		"claude/statusline-command.sh",
+	} {
+		if snaps[absent] {
+			t.Errorf("官方目录中不存在的 %s 不应备份", absent)
+		}
 	}
 
 	// 反向映射必须回到原位置。
@@ -438,7 +901,7 @@ func TestClaudeVariantsAndGitConfig(t *testing.T) {
 		}
 	}
 
-	// 取消 claude.config 后，变体与 config.json 都不应再收集。
+	// 取消 claude.config 后，这些配置都不应再收集。
 	sel := map[string]bool{}
 	infos := backup.DiscoverSources(home)
 	for _, s := range infos {
@@ -450,9 +913,18 @@ func TestClaudeVariantsAndGitConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range filtered {
-		if strings.HasPrefix(f.Snap, "claude/") && f.Snap != "claude/projects" {
-			t.Errorf("取消 claude.config 后仍收集到 %s", f.Snap)
+	configSnaps := []string{
+		"claude/CLAUDE.md",
+		"claude/settings.json",
+		"claude/keybindings.json",
+		"claude/.credentials.json",
+		"claude/rules/testing.md",
+	}
+	for _, f := range filtered.Files {
+		for _, c := range configSnaps {
+			if f.Snap == c {
+				t.Errorf("取消 claude.config 后仍收集到 %s", f.Snap)
+			}
 		}
 	}
 }

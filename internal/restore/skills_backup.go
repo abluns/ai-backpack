@@ -63,7 +63,8 @@ func copyTree(ctx context.Context, src, dst string) error {
 		}
 		target := filepath.Join(dst, rel)
 
-		if d.Type()&os.ModeSymlink != 0 {
+		if !d.IsDir() && d.Type()&fs.ModeType != 0 {
+			// 链接、Windows 目录 junction 等非常规条目一律不复制。
 			return nil
 		}
 		if d.IsDir() {

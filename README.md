@@ -32,31 +32,35 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 | 来源 | 备份内容 |
 | --- | --- |
-| Skills 技能库 | `.agents/skills` 技能实体源（其他 IDE 里通常是链接） |
-| Claude Code | 全局配置、插件清单、钩子、自定义命令与项目记忆 |
-| Codex | `AGENTS.md`、`config.toml`、登录凭证 |
-| Hermes | `config.yaml`、`memories/` |
-| OpenCode | 配置、代理、命令、主题与插件 |
-| ZCode | CLI 配置与记忆 |
-| WorkBuddy | MCP 配置、`SOUL.md` / `MEMORY.md` 与个人目录 |
-| Copilot | `config.json` 与 MCP 配置 |
-| CodeBuddy | MCP 配置 |
-| CC Switch | `settings.json` 与账号映射（不含会话数据库；表数据按配置表导出） |
-| 全局工具 | `.mcp.json`、`.gitconfig`、`.npmrc` |
-| VS Code | 用户设置、快捷键、代码片段、MCP 配置（含 Insiders） |
-| Claude Desktop | `claude_desktop_config.json`（桌面版 MCP） |
-| Grok Build | TUI 配置（config.toml）、规则、工作流、钩子与命令（原 Cursor CLI） |
-| Gemini CLI | `settings.json` 与 `GEMINI.md` |
-| Antigravity | CLI 与全局配置（`~/.gemini/antigravity-cli/`、`~/.gemini/config/`）、全局 MCP 与凭据 |
-| Qwen Code | `settings.json` 与 `QWEN.md` |
-| OpenClaw | 全局配置、凭据、Agent 配置与技能 |
-| Pi | MCP 配置（技能走 Skills 技能库） |
-| Oh My Pi | 全局配置、MCP、规则、自定义命令与 profile |
-| DSH Harness | profiles 配置与登录凭证 |
+| Skills 技能库（`~/.agents/skills`） | 跨工具共享的技能文件 |
+| Claude Code（`~/.claude`） | 全局配置、规则、命令、技能与项目记忆 |
+| Claude Desktop（`~/AppData/Roaming/Claude`） | 桌面版 MCP 配置 |
+| Codex（`~/.codex`） | 配置、规则、代理、提示词、凭据与记忆 |
+| Hermes（`~/.hermes`） | 配置、凭据、技能、定时任务与长期记忆 |
+| OpenCode（`~/.config/opencode`） | 配置、代理、命令、技能与主题 |
+| ZCode（`~/.zcode`） | CLI 与 provider 配置、凭据、技能与项目记忆 |
+| WorkBuddy（`~/.workbuddy`） | 设置、MCP、记忆、技能与团队配置 |
+| Copilot CLI（`~/.copilot`） | 设置、指令、MCP 与技能 |
+| CodeBuddy（`~/.codebuddy`） | 设置、指令、规则、MCP 与技能 |
+| CC Switch（`~/.cc-switch`） | 设备设置、登录凭据、技能与配置表 |
+| 全局工具（`~/.mcp.json`） | MCP、Git 与 npm 的全局配置 |
+| VS Code（`~/AppData/Roaming/Code/User`） | 用户设置、快捷键、代码片段与 MCP |
+| Grok Build（`~/.grok`） | 配置、凭据、规则、技能与工作流 |
+| Gemini CLI（`~/.gemini`） | 配置、环境变量、策略与凭据 |
+| Antigravity（`~/.gemini`） | CLI 与全局配置、规则、技能与凭据 |
+| Qoder CLI（`~/.qoder-cn`） | 全局配置、规则、命令、技能与记忆 |
+| OpenClaw（`~/.openclaw`） | 配置、凭据、工作区与技能 |
+| Pi（`~/.pi/agent`） | 配置、凭据、规则与技能 |
+| Oh My Pi（`~/.omp/agent`） | 配置、MCP、规则、技能与 profile |
+| DSH Harness（`~/.dsh`） | 设置、profile、技能与凭据 |
 
-`.bak`、`.old`、`.orig`、`.tmp`、`.swp`、`~` 结尾的备份与临时残留文件在任何位置都不会进入快照；`settings.json-aiping` 这类按服务商留存的配置是有效配置，照常备份。
+`.bak`、`.old`、`.orig`、`.tmp`、`.swp`、`~` 结尾的备份与临时残留文件在任何位置都不会进入快照；会话记录、日志、SQLite 数据库、字节码缓存（`__pycache__`）、团队收件箱（`inboxes`，成员间对话）与插件市场的下载缓存（`marketplaces`，含各平台二进制）也不会进入快照（CC Switch 的配置表由专用导出处理）。
+
+插件与扩展属于各 IDE 的用户安装行为，由工具自己管理，不进备份：任何层级的 `plugins` / `plugin` / `extensions` 目录整体跳过（新增工具无需再补规则），`installed_plugins.json`、`known_marketplaces.json`、`configured-plugins.json` 这类清单同样跳过。换机恢复后需要在各工具内重新安装插件。
 
 恢复按文件级合并：技能内容不同会覆盖，覆盖前先把整个 `~/.agents/skills` 备份一份；MCP 配置按键级合并，只补入本机没有的服务器，同名服务器保留本机设置；其他文件只补缺失，已存在的本机内容不会被旧快照覆盖。快照内出现白名单之外的路径前缀时直接拒绝，不会写到主目录的其他位置。
+
+目录链接（Windows 上的 junction，如 `~/.claude/skills/*` 指向 `~/.agents/skills/*`）不复制内容，只在清单里记录目标，恢复时于本机没有同名条目处重建；本机已有同名条目一律保留。
 
 ## 数据位置
 
@@ -71,7 +75,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 ```powershell
 python build.py              # 版本号取自 main.go 的 appVersion
-python build.py 0.3.2        # 指定版本号
+python build.py 0.3.3        # 指定版本号
 python build.py --fix        # 先 gofmt / goimports 再构建
 python build.py --skip-tests # 跳过单元测试
 python build.py --check      # 只做检查与测试，不产出二进制

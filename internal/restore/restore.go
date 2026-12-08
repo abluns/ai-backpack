@@ -34,6 +34,8 @@ type Result struct {
 	Failed       int
 	MergedFiles  int // 做了键级合并的文件数（MCP 等）
 	MergedItems  int // 合并进已有文件的条目数（MCP 服务器个数）
+	LinksCreated int // 按清单重建的链接数
+	LinksSkipped int // 本机已存在或目标缺失而未建的链接数
 	Errors       []string
 	SkillsBackup string
 }
@@ -135,7 +137,52 @@ func Restore(ctx context.Context, zipData []byte, home string, onProgress func(d
 		}
 	}
 
+	// 文件写完后重建链接：`.claude/skills` 这类目录靠链接共享同一份技能真身。
+	for _, l := range manifest.Links {
+		if ctx.Err() != nil {
+			return result, ErrCancelled
+		}
+		if err := applyLink(home, l, result); err != nil {
+			result.Failed++
+			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", l.Path, err))
+		}
+	}
+
 	return result, nil
+}
+
+// applyLink 按清单重建一条链接。本机已有同名条目时保持不动（本机优先）；
+// 目标未恢复（未勾选对应子项）时跳过，不建悬挂链接。
+func applyLink(home string, l backup.Link, result *Result) error {
+	link, ok := backup.LocalPath(home, l.Path)
+	if !ok {
+		return fmt.Errorf("链接路径越界")
+	}
+	if _, err := os.Lstat(link); err == nil {
+		result.LinksSkipped++
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	target := filepath.Join(home, filepath.FromSlash(l.Target))
+	// 清单可能来自明文 WebDAV，目标同样要防越界，不能指向主目录之外。
+	if !backup.InsideDir(home, target) {
+		return fmt.Errorf("链接目标越界")
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		result.LinksSkipped++
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		return err
+	}
+	// 以目标实际类型为准，清单里的 Dir 只作为提示。
+	if err := makeLink(link, target, info.IsDir()); err != nil {
+		return err
+	}
+	result.LinksCreated++
+	return nil
 }
 
 func applyEntry(reader *zip.Reader, entry backup.Entry, home string, result *Result) error {

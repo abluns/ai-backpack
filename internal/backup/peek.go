@@ -45,7 +45,7 @@ func PeekInfo(plain []byte) (*SnapshotInfo, error) {
 			CreatedAt:   m.CreatedAt,
 			Files:       len(m.Entries),
 			Selection:   m.Selection,
-			Fingerprint: Fingerprint(m.Entries),
+			Fingerprint: Fingerprint(m.Entries, m.Links),
 		}, nil
 	}
 	return nil, fmt.Errorf("快照内没有 manifest.json")
