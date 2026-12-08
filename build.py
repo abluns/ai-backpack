@@ -62,7 +62,7 @@ BINARY = APP_NAME + (".exe" if platform.system() == "Windows" else "")
 GO_MODULE = "github.com/abluns/ai-backpack"
 
 # 从 main.go 读取默认版本，避免版本号散落在两个地方。
-DEFAULT_VERSION = "0.3.1"
+DEFAULT_VERSION = "0.3.2"
 
 STEP_TOTAL = 6
 

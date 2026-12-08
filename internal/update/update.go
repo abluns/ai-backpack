@@ -1,5 +1,5 @@
-// Package update 负责检查 GitCode 发行版、下载新版程序并校验 SHA256。
-// 发行版约定：附带 ai-backpack.exe 与对应的 .sha256 校验文件。
+// Package update 负责检查发行版（GitHub / GitCode）、下载新版程序并校验 SHA256。
+// 发行版约定：附带 ai-backpack.exe 与对应的 .sha256 校验文件，或附件自带 SHA256。
 package update
 
 import (
@@ -24,9 +24,8 @@ import (
 // 发行版仓库。变量形式便于测试时替换；repoName 与 config.AppName 同源，
 // 改产品名时数据目录、快照前缀与发行版仓库约定一起联动。
 var (
-	apiBaseURL = "https://api.gitcode.com/api/v5"
-	repoOwner  = "abluns"
-	repoName   = config.AppName
+	repoOwner = "abluns"
+	repoName  = config.AppName
 )
 
 const userAgent = config.AppName + "-updater/1.0"
@@ -38,7 +37,79 @@ var (
 	ErrNoExecutable = errors.New("发行版里没有 Windows 可执行文件")
 	// ErrNoChecksum 表示发行版没有提供 SHA256 校验文件。
 	ErrNoChecksum = errors.New("发行版缺少 SHA256 校验文件")
+	// ErrSourceAuth 表示来源接口需要访问令牌。
+	ErrSourceAuth = errors.New("更新源需要访问令牌")
 )
+
+// Source 是发行版托管平台。
+type Source string
+
+const (
+	// SourceGitHub 是 GitHub Releases。
+	SourceGitHub Source = "github"
+	// SourceGitCode 是 GitCode 发行版。
+	SourceGitCode Source = "gitcode"
+)
+
+// sourceSpec 描述一个来源的接口地址、查询参数与鉴权方式。
+type sourceSpec struct {
+	name   string
+	base   string
+	latest string // owner、repo 的路径模板
+	query  string
+	accept string
+	token  string // 访问令牌所在的环境变量名，留空表示不需要
+}
+
+// sourceSpecs 按界面展示顺序排列。
+var sourceSpecs = []struct {
+	id   Source
+	spec sourceSpec
+}{
+	{SourceGitHub, sourceSpec{
+		name: "GitHub", base: "https://api.github.com",
+		latest: "/repos/%s/%s/releases/latest", accept: "application/json", token: "GITHUB_TOKEN",
+	}},
+	{SourceGitCode, sourceSpec{
+		name: "GitCode", base: "https://api.gitcode.com/api/v5",
+		latest: "/repos/%s/%s/releases/latest", query: "type=latest", accept: "application/json",
+	}},
+}
+
+// Sources 按界面展示顺序返回全部来源。
+func Sources() []Source {
+	out := make([]Source, len(sourceSpecs))
+	for i, s := range sourceSpecs {
+		out[i] = s.id
+	}
+	return out
+}
+
+// SourceName 返回来源的显示名。
+func SourceName(s Source) string {
+	if spec, ok := lookupSource(s); ok {
+		return spec.name
+	}
+	return string(s)
+}
+
+// NormalizeSource 把配置里的来源名归一为已知来源，空值或未知值退回 GitHub。
+func NormalizeSource(s string) Source {
+	v := Source(strings.ToLower(strings.TrimSpace(s)))
+	if _, ok := lookupSource(v); ok {
+		return v
+	}
+	return SourceGitHub
+}
+
+func lookupSource(s Source) (sourceSpec, bool) {
+	for _, e := range sourceSpecs {
+		if e.id == s {
+			return e.spec, true
+		}
+	}
+	return sourceSpec{}, false
+}
 
 var (
 	apiClient      = &http.Client{Timeout: 20 * time.Second}
@@ -46,7 +117,7 @@ var (
 )
 
 // Asset 是发行版里的一个附件。
-// GitCode 会给上传的附件带上 size 与 digest（如 sha256:...），可直接用于完整性校验。
+// GitCode 与 GitHub 会给上传的附件带上 size 与 digest（如 sha256:...），可直接用于完整性校验。
 type Asset struct {
 	Name   string `json:"name"`
 	URL    string `json:"browser_download_url"`
@@ -57,18 +128,20 @@ type Asset struct {
 
 // SHA256 返回附件自带的 SHA256；没有有效 digest 时返回 false。
 func (a Asset) SHA256() (string, bool) {
-	d := strings.ToLower(strings.TrimSpace(a.Digest))
-	if !strings.HasPrefix(d, "sha256:") {
-		return "", false
-	}
-	h := strings.TrimSpace(strings.TrimPrefix(d, "sha256:"))
-	if len(h) != 64 || !bareChecksum.MatchString(h) {
-		return "", false
-	}
-	return h, true
+	return parseSHA256(a.Digest)
 }
 
-// Release 是 GitCode 返回的发行版信息。
+// parseSHA256 解析 "sha256:..." 或裸十六进制形式的 SHA256。
+func parseSHA256(v string) (string, bool) {
+	d := strings.ToLower(strings.TrimSpace(v))
+	d = strings.TrimSpace(strings.TrimPrefix(d, "sha256:"))
+	if len(d) != 64 || !bareChecksum.MatchString(d) {
+		return "", false
+	}
+	return d, true
+}
+
+// Release 是发行版接口返回的信息，GitHub 与 GitCode 的字段基本一致。
 type Release struct {
 	TagName    string    `json:"tag_name"`
 	Name       string    `json:"name"`
@@ -78,22 +151,49 @@ type Release struct {
 	Assets     []Asset   `json:"assets"`
 }
 
-// Latest 获取本仓库的最新正式发行版。仓库没有发行版时返回 ErrNoRelease。
+// Latest 获取默认来源（GitHub）本仓库的最新正式发行版。
 func Latest(ctx context.Context) (*Release, error) {
-	return LatestFrom(ctx, apiBaseURL, repoOwner, repoName)
+	return LatestFromSource(ctx, SourceGitHub)
 }
 
-// LatestFrom 从给定 API 基础地址查询 owner/repo 的最新正式发行版。
+// LatestFromSource 从指定来源查询本仓库的最新正式发行版。仓库没有发行版时返回 ErrNoRelease。
+func LatestFromSource(ctx context.Context, s Source) (*Release, error) {
+	spec, ok := lookupSource(s)
+	if !ok {
+		return nil, fmt.Errorf("未知的更新源 %q", s)
+	}
+	u := strings.TrimRight(spec.base, "/") + fmt.Sprintf(spec.latest, repoOwner, repoName)
+	if spec.query != "" {
+		u += "?" + spec.query
+	}
+	return fetchLatest(ctx, u, spec)
+}
+
+// LatestFrom 从给定 API 基础地址查询 owner/repo 的最新正式发行版（GitCode 协议）。
 // 供测试指向本地服务器，避免依赖真实网络。
 func LatestFrom(ctx context.Context, baseURL, owner, repo string) (*Release, error) {
 	u := fmt.Sprintf("%s/repos/%s/%s/releases/latest?type=latest",
 		strings.TrimRight(baseURL, "/"), owner, repo)
+	return fetchLatest(ctx, u, sourceSpec{accept: "application/json"})
+}
+
+// fetchLatest 请求发行版接口并解析结果。
+func fetchLatest(ctx context.Context, u string, spec sourceSpec) (*Release, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "application/json")
+	accept := spec.accept
+	if accept == "" {
+		accept = "application/json"
+	}
+	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", userAgent)
+	if spec.token != "" {
+		if token := strings.TrimSpace(os.Getenv(spec.token)); token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+	}
 
 	resp, err := apiClient.Do(req)
 	if err != nil {
@@ -104,6 +204,12 @@ func LatestFrom(ctx context.Context, baseURL, owner, repo string) (*Release, err
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		msg := strings.TrimSpace(string(body))
+		if resp.StatusCode == http.StatusUnauthorized {
+			if spec.token != "" {
+				return nil, fmt.Errorf("%w：请设置环境变量 %s", ErrSourceAuth, spec.token)
+			}
+			return nil, ErrSourceAuth
+		}
 		if resp.StatusCode == http.StatusNotFound ||
 			(resp.StatusCode == http.StatusBadRequest && strings.Contains(strings.ToLower(msg), "release not found")) {
 			return nil, ErrNoRelease

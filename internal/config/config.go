@@ -50,6 +50,8 @@ type Config struct {
 	// 同版本号重新发布时，用它判断是否已经安装过，避免反复提示同一个更新。
 	InstalledRelease   string `json:"installedRelease,omitempty"`
 	InstalledReleaseAt string `json:"installedReleaseAt,omitempty"`
+	// UpdateSource 是检查更新使用的来源（github / gitcode），空值视为 github。
+	UpdateSource string `json:"updateSource,omitempty"`
 }
 
 // AppName 是工具名，同时用作数据目录名与云端快照目录的默认值。

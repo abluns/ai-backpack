@@ -16,7 +16,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 - **自动备份**：软件运行期间按 1 / 3 / 6 / 12 / 24 / 72 小时间隔执行，任务冲突时自动跳过。
 - **保留份数**：本地与云端共用同一个份数（1 / 3 / 5 / 10 份，默认 3），备份成功后两侧各清理更旧的快照；不可达的一侧不受影响。
 - **恢复**：列表合并展示本地与云端快照；下载、写回都有进度，可随时取消；云端快照会缓存到本地，二次恢复不再重复下载。
-- **自动更新**：从 GitCode 发行版检查新版本，支持同版本新构建提示；下载后校验 SHA256，通过后由辅助进程覆盖 exe 并重启。
+- **自动更新**：可在 GitHub / GitCode 之间切换更新源（默认 GitHub），支持同版本新构建提示；下载后校验 SHA256，通过后由辅助进程覆盖 exe 并重启。
 
 ## WebDAV 地址
 
@@ -71,7 +71,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 ```powershell
 python build.py              # 版本号取自 main.go 的 appVersion
-python build.py 0.3.1        # 指定版本号
+python build.py 0.3.2        # 指定版本号
 python build.py --fix        # 先 gofmt / goimports 再构建
 python build.py --skip-tests # 跳过单元测试
 python build.py --check      # 只做检查与测试，不产出二进制
@@ -95,7 +95,7 @@ internal/restore           快照解包与文件级合并恢复
 internal/crypto            快照 AES-256-GCM 加解密
 internal/ccswitch          CC Switch SQLite 导出与合并
 internal/webdav            WebDAV 客户端（进度、超时、证书校验开关与 404 处理）
-internal/update            GitCode 版本检查、下载校验与覆盖重启
+internal/update            GitHub / GitCode 版本检查、下载校验与覆盖重启
 internal/config            配置读写与下拉选项归一
 assets/                    图标母版与 ICO
 tools/make_icon.py         图标生成脚本

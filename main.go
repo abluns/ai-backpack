@@ -46,8 +46,8 @@ var (
 	keepOptions     = config.KeepOptions()
 )
 
-// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.3.1 覆盖。
-var appVersion = "0.3.1"
+// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.3.2 覆盖。
+var appVersion = "0.3.2"
 
 const (
 	developerName = "abluns"
@@ -72,7 +72,7 @@ const (
 	updateCheckTimeout = 20 * time.Second
 
 	// updateCheckCooldown 是手动检查更新的冷却时间。
-	// 冷却闸只拦手动点击，避免连续点击刷爆 GitCode 接口被限流。
+	// 冷却闸只拦手动点击，避免连续点击刷爆更新源接口被限流。
 	updateCheckCooldown = 60 * time.Second
 
 	// manualBackupOverdue 是未开自动备份时的逾期阈值：超过 7 天没备份就在首页提醒。
@@ -185,7 +185,10 @@ type app struct {
 	updateNoRelease bool
 	updateErr       string
 	latestRelease   *update.Release
+	latestSource    update.Source // latestRelease 所属的来源
 	updateAvailable bool
+	// updateSourceIdx 是「关于」页更新源分段控件的选中索引，与 cfg.UpdateSource 同步。
+	updateSourceIdx int
 	// updateCooldownUntil 是手动检查更新的冷却截止时间；冷却期内点击只提示，不发请求。
 	updateCooldownUntil time.Time
 
@@ -218,6 +221,9 @@ func main() {
 	}
 	a.autoHours = config.AutoBackupHoursLabel(cfg.AutoBackupHours)
 	a.keepLabel = config.KeepLabel(cfg.KeepSnapshots)
+	// 更新源来自配置，未知值归一为 GitHub。
+	cfg.UpdateSource = string(update.NormalizeSource(cfg.UpdateSource))
+	a.updateSourceIdx = updateSourceIndex(update.Source(cfg.UpdateSource))
 	a.remoteKey = remoteIdentity(cfg)
 
 	mygo.App.WhenReady(func() {
@@ -901,6 +907,15 @@ func (a *app) aboutPage(c *ui.Context) {
 		})
 		ui.Divider(c)
 
+		// 更新源与版本号、更新状态、按钮分行展示，切换来源会重新检查。
+		ui.Row(c).Fill().AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Text(c, "更新源").Width(aboutLabelWidth).TextColor(t.TextMuted)
+			if ui.Segmented(c, &a.updateSourceIdx, "GitHub", "Gitcode").
+				Disabled(a.updateChecking || a.updateDlgOpen).Changed() {
+				a.switchUpdateSource()
+			}
+		})
+
 		// 版本号、更新状态与按钮排在同一行，状态文字与版本号之间留出间距。
 		ui.Row(c).Fill().AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Text(c, "版本").Width(aboutLabelWidth).TextColor(t.TextMuted)
@@ -1378,7 +1393,8 @@ func (a *app) alertsView(c *ui.Context) {
 			title = "更新到 " + displayVersion(a.latestRelease.TagName)
 		}
 		switch ui.AlertDialog(c, &a.askUpdate, title,
-			"将从 GitCode 下载新版，校验 SHA256 通过后关闭并重启软件。\n\n更新前请保存正在编辑的内容，未保存的修改会丢失。",
+			fmt.Sprintf("将从 %s 下载新版，校验 SHA256 通过后关闭并重启软件。\n\n更新前请保存正在编辑的内容，未保存的修改会丢失。",
+				update.SourceName(a.latestSource)),
 			"取消", "下载并安装") {
 		case 1:
 			a.beginUpdateDownload()
@@ -1756,7 +1772,47 @@ func closeButton(c *ui.Context, label, tooltip string, fn func()) {
 	b.OnClick(fn)
 }
 
-// checkUpdate 查询 GitCode 最新发行版。manual 为 true 时把失败结果也弹框告知。
+// updateSourceIndex 返回来源在分段控件里的索引，未知值退回 GitHub（0）。
+func updateSourceIndex(s update.Source) int {
+	for i, v := range update.Sources() {
+		if v == s {
+			return i
+		}
+	}
+	return 0
+}
+
+// currentUpdateSource 返回当前选中的更新源。
+func (a *app) currentUpdateSource() update.Source {
+	sources := update.Sources()
+	if a.updateSourceIdx < 0 || a.updateSourceIdx >= len(sources) {
+		return update.SourceGitHub
+	}
+	return sources[a.updateSourceIdx]
+}
+
+// switchUpdateSource 切换更新源并持久化，清空旧来源的结果后按新来源重新检查。
+func (a *app) switchUpdateSource() {
+	src := a.currentUpdateSource()
+	a.cfg.UpdateSource = string(src)
+	if err := config.Save(a.cfg); err != nil {
+		a.showDialog("保存失败", err.Error())
+		a.win.Invalidate()
+		return
+	}
+	a.updateChecked = false
+	a.updateNoRelease = false
+	a.updateErr = ""
+	a.latestRelease = nil
+	a.latestSource = src
+	a.updateAvailable = false
+	a.updateCooldownUntil = time.Time{}
+	a.checkUpdate(false)
+	a.toast("已切换到 " + update.SourceName(src) + " 更新源。")
+	a.win.Invalidate()
+}
+
+// checkUpdate 查询当前更新源的最新发行版。manual 为 true 时把失败结果也弹框告知。
 // 手动点击受 updateCheckCooldown 冷却闸约束，冷却期内只提示、不发请求。
 // 网络请求在后台 goroutine，结果经 win.Update 回主线程。
 func (a *app) checkUpdate(manual bool) {
@@ -1771,6 +1827,7 @@ func (a *app) checkUpdate(manual bool) {
 		}
 		a.updateCooldownUntil = time.Now().Add(updateCheckCooldown)
 	}
+	src := a.currentUpdateSource()
 	a.updateChecking = true
 	a.updateErr = ""
 	a.win.Invalidate()
@@ -1778,11 +1835,12 @@ func (a *app) checkUpdate(manual bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 		defer cancel()
-		rel, err := update.Latest(ctx)
+		rel, err := update.LatestFromSource(ctx, src)
 		win.Update(func() {
 			a.updateChecking = false
 			a.updateChecked = true
 			a.latestRelease = nil
+			a.latestSource = src
 			a.updateAvailable = false
 			a.updateNoRelease = false
 			switch {
@@ -1793,7 +1851,7 @@ func (a *app) checkUpdate(manual bool) {
 				}
 			case err != nil:
 				// 失败信息已在「关于」页内联显示，不再额外弹框打扰。
-				a.updateErr = "检查更新失败：" + err.Error()
+				a.updateErr = "检查更新失败（" + update.SourceName(src) + "）：" + err.Error()
 			default:
 				installedAt := time.Time{}
 				if t, e := time.Parse(time.RFC3339, a.cfg.InstalledReleaseAt); e == nil {
