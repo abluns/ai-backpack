@@ -112,7 +112,8 @@ func TestValidateRemote(t *testing.T) {
 	}
 }
 
-func TestBackupRejectsIncompleteRemoteWithoutLocalSnapshot(t *testing.T) {
+// WebDAV 未配置时仍应完成本地备份，结果标记为未上传。
+func TestBackupLocalOnlyWithoutRemote(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("HOME", home)
@@ -120,13 +121,20 @@ func TestBackupRejectsIncompleteRemoteWithoutLocalSnapshot(t *testing.T) {
 	t.Setenv("AI_BACKUP_WEBDAV_PASSWORD", "")
 
 	a := appservice.NewApp()
-	if _, err := a.Backup(); err == nil {
-		t.Fatal("WebDAV 未配置时 Backup 应报错")
+	res, err := a.Backup()
+	if err != nil {
+		t.Fatalf("WebDAV 未配置时本地备份应成功，实际错误: %v", err)
+	}
+	if res.Uploaded || res.UploadErr != "" {
+		t.Fatalf("未配置 WebDAV 不应尝试上传，结果: %+v", res)
 	}
 
 	dir := filepath.Join(home, "ai-backpack", "snapshots")
 	entries, err := os.ReadDir(dir)
-	if err == nil && len(entries) > 0 {
-		t.Fatalf("校验失败时不应产生本地快照，实际有 %d 个", len(entries))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("应产生 1 个本地快照，实际 %d 个（err=%v）", len(entries), err)
+	}
+	if entries[0].Name() != res.Filename {
+		t.Fatalf("本地快照名 %q 与结果 %q 不一致", entries[0].Name(), res.Filename)
 	}
 }

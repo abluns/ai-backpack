@@ -15,7 +15,6 @@ import (
 
 	"github.com/abluns/ai-backpack/internal/backup"
 	"github.com/abluns/ai-backpack/internal/ccswitch"
-	"github.com/abluns/ai-backpack/internal/config"
 	"github.com/abluns/ai-backpack/internal/crypto"
 )
 
@@ -276,9 +275,4 @@ func readEntry(reader *zip.Reader, name string) ([]byte, error) {
 func sha256sum(data []byte) string {
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:])
-}
-
-// SnapshotsDir 返回本地快照目录，供界面读取本地快照列表。
-func SnapshotsDir() (string, error) {
-	return config.SnapshotsDir()
 }

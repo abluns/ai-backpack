@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -78,25 +79,41 @@ var (
 // 颜色随侧边栏项的文本色变化（选中时为强调色上的文字色）。
 func sidebarIcon(svg string) *ui.SVG { return ui.MustParseSVG([]byte(svg)) }
 
-// 侧边栏图标：路径取自 Lucide（ISC 许可），24×24 描边样式。
+// heroIcon 用 Heroicons 的路径数据构造 24×24、stroke-width 2 的描边图标，
+// 免去每个图标重复书写 SVG 头尾；多段路径按顺序传入。
+func heroIcon(paths ...string) *ui.SVG {
+	var b strings.Builder
+	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">`)
+	for _, p := range paths {
+		b.WriteString(`<path d="`)
+		b.WriteString(p)
+		b.WriteString(`"/>`)
+	}
+	b.WriteString(`</svg>`)
+	return sidebarIcon(b.String())
+}
+
+// 侧边栏图标：路径取自 Heroicons（MIT 许可），24×24 描边样式。
 var (
-	iconOverview = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>`)
-	iconBackup   = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>`)
-	iconSources  = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>`)
-	iconRemote   = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`)
-	iconAbout    = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`)
-	iconSettings = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.27a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.7.75l-.17.29a2 2 0 0 0 .14 2.44l.2.27a2 2 0 0 1 .29 2.44l-.09.16a2 2 0 0 0 .27 2.7l.15.08a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.27a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.7-.75l.17-.29a2 2 0 0 0-.14-2.44l-.2-.27a2 2 0 0 1-.29-2.44l.09-.16a2 2 0 0 0-.27-2.7l-.15-.08a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`)
-	iconPower    = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" x2="12" y1="2" y2="12"/></svg>`)
-	iconMinimize = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></svg>`)
-	iconClose    = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`)
+	iconOverview = heroIcon("m2.25 12 8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25")
+	iconBackup   = heroIcon("M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99")
+	iconSources  = heroIcon("m21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9")
+	iconRemote   = heroIcon("M2.25 15a4.5 4.5 0 0 0 4.5 4.5H18a3.75 3.75 0 0 0 1.332-7.257 3 3 0 0 0-3.758-3.848 5.25 5.25 0 0 0-10.233 2.33A4.502 4.502 0 0 0 2.25 15Z")
+	iconAbout    = heroIcon("m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z")
+	iconSettings = heroIcon(
+		"M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z",
+		"M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z")
+	iconPower    = heroIcon("M5.636 5.636a9 9 0 1 0 12.728 0M12 3v9")
+	iconMinimize = heroIcon("M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3")
+	iconClose    = heroIcon("M6 18 18 6M6 6l12 12")
 )
 
-// 备份与恢复页用的图标，同样取自 Lucide（ISC 许可），24×24 描边样式。
+// 备份与恢复页用的图标，同样取自 Heroicons（MIT 许可），24×24 描边样式。
 var (
-	iconClock  = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>`)
-	iconCloud  = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`)
-	iconLaptop = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 20h20"/></svg>`)
-	iconShield = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3z"/><path d="m9 12 2 2 4-4"/></svg>`)
+	iconClock  = heroIcon("M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z")
+	iconCloud  = heroIcon("M2.25 15a4.5 4.5 0 0 0 4.5 4.5H18a3.75 3.75 0 0 0 1.332-7.257 3 3 0 0 0-3.758-3.848 5.25 5.25 0 0 0-10.233 2.33A4.502 4.502 0 0 0 2.25 15Z")
+	iconLaptop = heroIcon("M9 17.25v1.007a3 3 0 0 1-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0 1 15 18.257V17.25m6-12V15a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 15V5.25m18 0A2.25 2.25 0 0 0 18.75 3H5.25A2.25 2.25 0 0 0 3 5.25m18 0V12a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 12V5.25")
+	iconShield = heroIcon("M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z")
 )
 
 func knownProvider(p string) bool {
@@ -135,8 +152,13 @@ type app struct {
 
 	localSnapshots  []string
 	remoteSnapshots []appservice.RemoteSnapshot
+	snapshotDir     string // 实际使用的本地快照目录（含自定义目录）
 	remoteErr       string // 云端列表拉取失败的说明，在快照卡片内联显示
 	remoteLoading   bool   // 云端列表拉取中（独立于 busy，避免慢网盘锁住全部按钮）
+	// remoteRefreshPending 表示拉取期间又请求了刷新（例如上传刚结束），
+	// 本次结果返回后需要再拉一次，避免界面一直停在上传前的旧列表。
+	remoteRefreshPending bool
+	remotePruning        bool // 正在按保留份数清理云端，避免重复触发
 	// remoteKey 是当前 remoteSnapshots 所属的 WebDAV 目标（地址+账号+根目录）。
 	// 换了服务商或地址后它与当前配置不一致，界面据此丢弃上一台服务器的列表。
 	remoteKey string
@@ -162,6 +184,7 @@ type app struct {
 
 	askDelete      bool
 	deleteTarget   string
+	deleteScope    string // 删除确认框的范围：scopeBoth / scopeLocal / scopeRemote
 	askRestore     bool
 	restoreTarget  string
 	restoreRemote  bool
@@ -190,6 +213,18 @@ type app struct {
 	backupStart      time.Time
 	backupCancel     context.CancelFunc
 	backupCancelling bool
+
+	// 上传进度：把本地已有快照上传到云端，按文件数计进度。
+	uploading        bool
+	uploadDlgOpen    bool
+	uploadDone       int
+	uploadTotal      int
+	uploadName       string
+	uploadBytesDone  int64
+	uploadBytesTotal int64
+	uploadStart      time.Time
+	uploadCancel     context.CancelFunc
+	uploadCancelling bool
 
 	// 更新检查与安装。检查结果只用于「关于」页展示，失败不打扰用户。
 	updateChecking  bool
@@ -237,6 +272,7 @@ func main() {
 	if dir, err := config.DataDir(); err == nil {
 		a.dataDir = dir
 	}
+	a.refreshSnapshotDir(cfg)
 	a.autoHours = config.AutoBackupHoursLabel(cfg.AutoBackupHours)
 	a.keepLabel = config.KeepLabel(cfg.KeepSnapshots)
 	// 更新源来自配置，未知值归一为 GitHub。
@@ -337,6 +373,11 @@ func (a *app) sidebar(c *ui.Context) {
 		case a.restoring:
 			a.sidebarProgress(c, a.restoreShortStatus(), func() {
 				a.restoreDlgOpen = true
+				a.win.Invalidate()
+			})
+		case a.uploading:
+			a.sidebarProgress(c, a.uploadShortStatus(), func() {
+				a.uploadDlgOpen = true
 				a.win.Invalidate()
 			})
 		}
@@ -676,10 +717,37 @@ func (a *app) formCard(c *ui.Context) {
 				ui.TextInput(c, &a.cfg.EncryptionKey).FillWidth().Password().Placeholder("留空则不加密")
 				fieldHint(c, "只保存在本机；换机恢复时需要填写同一密钥。")
 			})
+			ui.Field(c, "云端上传", func() {
+				enabled := !a.cfg.Remote.UploadDisabled
+				configured := a.remoteConfigured()
+				// 未配置 WebDAV 时显示为“未启用”：避免看似已开启却无法操作。
+				if !configured {
+					enabled = false
+				}
+				// Disabled 态按框架语义不会触发 Changed；这里再用 configured 兜底，
+				// 保证未配置 WebDAV 时绝不会改写已保存的开关值。
+				if ui.Switch(c, &enabled).Disabled(!configured).Changed() && configured {
+					a.cfg.Remote.UploadDisabled = !enabled
+					a.persistConfig("云端上传设置")
+				}
+				switch {
+				case !configured:
+					fieldHint(c, "未启用：填写完整的服务器地址、账户和密码后才能开启。")
+				case enabled:
+					fieldHint(c, "备份时自动上传云端；本地快照始终保留。")
+				default:
+					fieldHint(c, "已关闭：备份只保存本地，之后可在快照列表里上传到云端。")
+				}
+			})
 			ui.Field(c, "保留份数", func() {
 				if ui.Select(c, &a.keepLabel, keepOptions).Width(160).Changed() {
 					a.cfg.KeepSnapshots = config.ParseKeep(a.keepLabel)
-					a.persistConfig("保留份数")
+					if a.persistConfig("保留份数") {
+						// 调小份数后立刻清理本地超额快照，避免列表继续显示旧份数。
+						a.svc.PruneLocalToKeep()
+						a.refreshLocal()
+						a.pruneRemoteToKeep()
+					}
 				}
 				fieldHint(c, "本地与云端共用。")
 			})
@@ -728,12 +796,11 @@ func (a *app) overviewPage(c *ui.Context) {
 		})
 		ui.Divider(c)
 		ui.Row(c).Gap(8).Children(func() {
-			if !configured {
-				ui.PrimaryButton(c, "配置 WebDAV").OnClick(func() { a.router.Push("/remote") })
-				return
-			}
 			ui.PrimaryButton(c, "立即备份").Disabled(a.busy).OnClick(a.runBackup)
 			ui.Button(c, "查看快照").OnClick(func() { a.router.Push("/backup") })
+			if !configured {
+				ui.Button(c, "配置 WebDAV（可选）").OnClick(func() { a.router.Push("/remote") })
+			}
 		})
 	})
 
@@ -761,7 +828,7 @@ func (a *app) overviewStatsCard(c *ui.Context) {
 			}
 		}
 	}
-	cloud := "—"
+	cloud := "未启用"
 	if a.remoteConfigured() {
 		cloud = fmt.Sprintf("%d 份", len(a.remoteRows()))
 	}
@@ -774,14 +841,18 @@ func (a *app) overviewStatsCard(c *ui.Context) {
 	})
 }
 
-// overviewStatusStyle 返回状态横幅的图标与颜色：未配置用告警色，
+// overviewStatusStyle 返回状态横幅的图标与颜色：云端未启用用强调色，
 // 无备份或已逾期用警告色，正常用成功色。
 func (a *app) overviewStatusStyle(c *ui.Context, configured bool) (*ui.SVG, ui.Color) {
 	t := c.Theme()
+	last := strings.TrimSpace(a.cfg.LastBackup)
 	if !configured {
-		return iconCloud, t.Danger
+		if last == "" || a.backupOverdue() {
+			return iconClock, t.Warning
+		}
+		return iconLaptop, t.Accent
 	}
-	if strings.TrimSpace(a.cfg.LastBackup) == "" || a.backupOverdue() {
+	if last == "" || a.backupOverdue() {
 		return iconClock, t.Warning
 	}
 	return iconShield, t.Success
@@ -800,8 +871,13 @@ func (a *app) remoteConfigured() bool {
 func (a *app) overviewStatus(configured bool) (string, string) {
 	last := strings.TrimSpace(a.cfg.LastBackup)
 	switch {
+	case !configured && last == "":
+		return "先保存一份本地快照", "无需 WebDAV：快照先保存在本机，之后配置网盘可一键上传到云端。"
+	case !configured && a.backupOverdue():
+		return "该备份了", fmt.Sprintf("距上次本地备份已 %s，自动备份%s。", agoLabel(last), boolOnOff(a.cfg.AutoBackup))
 	case !configured:
-		return "先把快照放到你自己的网盘", "填写 WebDAV 地址与账号后，就能生成并上传第一份快照。"
+		return "本地备份正常", fmt.Sprintf("上次备份 %s · 本地 %d 份，云端未启用。",
+			agoLabel(last), len(a.localSnapshots))
 	case last == "":
 		return "还没有备份", "生成第一份快照，之后随时可以恢复。"
 	case a.backupOverdue():
@@ -856,12 +932,15 @@ func stepRow(c *ui.Context, n int, text string) {
 	})
 }
 
-// webdavPill 是首页右上角的 WebDAV 状态标记。
+// webdavPill 是首页右上角的存储模式标记。
 func (a *app) webdavPill(c *ui.Context, configured bool) {
 	t := c.Theme()
-	label, bg, fg := "WebDAV 已配置", t.Accent.Alpha(0.12), t.Accent
-	if !configured {
-		label, bg, fg = "WebDAV 未配置", t.Danger.Alpha(0.12), t.Danger
+	label, bg, fg := "仅本地模式", t.TextMuted.Alpha(0.12), t.TextMuted
+	switch {
+	case configured && a.cfg.Remote.UploadDisabled:
+		label, bg, fg = "WebDAV 已配置 · 上传已关", t.Warning.Alpha(0.12), t.Warning
+	case configured:
+		label, bg, fg = "WebDAV 已配置", t.Accent.Alpha(0.12), t.Accent
 	}
 	ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(4, 10).Radius(999).Background(bg).Shrink(0).Children(func() {
 		ui.Box(c).Width(7).Height(7).Radius(4).Background(fg)
@@ -880,13 +959,13 @@ func (a *app) dataLocationCard(c *ui.Context) {
 		if a.dataDir == "" {
 			noticePanel(c, "无法获取数据目录。", t.Danger)
 		} else {
-			ui.Form(c, func() {
-				ui.Field(c, "配置", func() {
-					ui.Text(c, filepath.Join(a.dataDir, "config.json")).MinWidth(0).SingleLine()
-				})
-				ui.Field(c, "快照", func() {
-					ui.Text(c, filepath.Join(a.dataDir, "snapshots")).MinWidth(0).SingleLine()
-				})
+			ui.Column(c).Gap(8).Children(func() {
+				a.dataDirRow(c, "配置", filepath.Join(a.dataDir, "config.json"), a.dataDir)
+				dir := a.snapshotDir
+				if dir == "" {
+					dir = filepath.Join(a.dataDir, "snapshots")
+				}
+				a.dataDirRow(c, "快照", dir, dir)
 			})
 		}
 		ui.Text(c, "快照只保存在本机和你的 WebDAV 网盘，不经过任何第三方服务。").
@@ -894,6 +973,32 @@ func (a *app) dataLocationCard(c *ui.Context) {
 		ui.Text(c, "加密密钥只保存在本机。换机恢复时需要填写同一密钥，否则云端快照无法解密。").
 			FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 	})
+}
+
+// dataDirRow 是数据位置卡片里的一行：标签、路径占满剩余宽度、右侧打开按钮。
+// 用普通 Row 而不是 Form/Field，让按钮保持和「立即备份」一致的默认高度。
+func (a *app) dataDirRow(c *ui.Context, label, path, dir string) {
+	t := c.Theme()
+	ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, label).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, path).Grow(1).MinWidth(0).SingleLine()
+		ui.Button(c, "打开").OnClick(func() { a.openDir(dir) })
+	})
+}
+
+// openDir 用系统资源管理器打开一个目录；目录不可访问或启动失败时弹框提示。
+func (a *app) openDir(dir string) {
+	if dir == "" {
+		return
+	}
+	if _, err := os.Stat(dir); err != nil {
+		a.showDialog("无法打开目录", "目录不存在或不可访问："+dir)
+		return
+	}
+	// explorer.exe 即使成功打开目录也常返回非零退出码，因此只启动、不查退出码。
+	if err := exec.Command("explorer.exe", filepath.Clean(dir)).Start(); err != nil {
+		a.showDialog("无法打开目录", err.Error())
+	}
 }
 
 // contentSummaryCard 在首页展示已选的备份内容概况。
@@ -970,7 +1075,7 @@ func (a *app) backupStatsCard(c *ui.Context) {
 		ui.Grid(c).Columns(2).Gap(0).Children(func() {
 			a.statCell(c, iconClock, "最近备份", backupAgoLabel(a.cfg.LastBackup), t.Accent)
 			a.statCell(c, iconShield, "最近恢复", restoreAgoLabel(a.cfg.LastRestore), t.Success)
-			remoteCount := "—"
+			remoteCount := "未启用"
 			if configured {
 				remoteCount = fmt.Sprintf("%d 份", len(a.remoteRows()))
 			}
@@ -1000,6 +1105,12 @@ func (a *app) statCell(c *ui.Context, icon *ui.SVG, label, value string, color u
 func (a *app) snapshotsCard(c *ui.Context) {
 	t := c.Theme()
 	rows := a.mergedSnapshotRows()
+	localOnly := 0
+	for _, r := range rows {
+		if r.hasLocal && !r.hasRemote {
+			localOnly++
+		}
+	}
 	card(c, func() {
 		ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(8).Children(func() {
@@ -1009,12 +1120,19 @@ func (a *app) snapshotsCard(c *ui.Context) {
 					statusBadge(c, fmt.Sprintf("%d", len(rows)), t.Accent)
 				}
 			})
+			if a.remoteConfigured() && localOnly > 0 {
+				ui.Button(c, fmt.Sprintf("上传到云端（%d）", localOnly)).
+					Disabled(a.busy || a.remoteLoading || a.remoteTargetChanged()).
+					OnClick(a.runUploadAll)
+			}
 			ui.Button(c, "刷新").Disabled(a.remoteLoading || a.remoteTargetChanged()).OnClick(a.refreshSnapshots)
 			ui.PrimaryButton(c, "立即备份").Disabled(a.busy).OnClick(a.runBackup)
 		})
 		ui.Divider(c)
 
 		switch {
+		case !a.remoteConfigured():
+			noticePanel(c, "当前为仅本地模式：快照只保存在本机。配置 WebDAV 后可把本地快照上传到云端。", t.TextMuted)
 		case a.remoteTargetChanged():
 			noticePanel(c, "WebDAV 目标已修改，保存配置后会自动刷新云端列表；当前不显示其他服务器上的快照。", t.TextMuted)
 		case a.remoteErr != "":
@@ -1043,7 +1161,7 @@ func (a *app) sourcesPage(c *ui.Context) {
 
 // remotePage 是「WebDAV 设置」页。
 func (a *app) remotePage(c *ui.Context) {
-	a.pageHeader(c, "WebDAV 设置", "快照上传到你自己的网盘，不经过第三方")
+	a.pageHeader(c, "WebDAV 设置", "云端备份可选，本地快照始终保留")
 	a.formCard(c)
 }
 
@@ -1139,9 +1257,9 @@ func (a *app) aboutPage(c *ui.Context) {
 			ui.Text(c, "使用流程").Bold()
 		})
 		ui.Column(c).Fill().Gap(6).Children(func() {
-			stepRow(c, 1, "在「WebDAV 设置」里填入网盘地址与账号。")
-			stepRow(c, 2, "在「备份内容」里勾选要备份的配置。")
-			stepRow(c, 3, "点「立即备份」上传；恢复时在同一页的快照列表里选择一份。")
+			stepRow(c, 1, "在「备份内容」里勾选要备份的配置，点「立即备份」保存本地快照。")
+			stepRow(c, 2, "需要异地备份时，在「WebDAV 设置」里填写网盘地址与账号并开启云端上传。")
+			stepRow(c, 3, "之后可在快照列表把仅本地的快照上传到云端；恢复时在同一页选择一份。")
 		})
 	})
 }
@@ -1204,9 +1322,10 @@ func (a *app) showFromTray() {
 
 // settingsPage 设置页：开机自启、自动备份与窗口关闭行为。
 func (a *app) settingsPage(c *ui.Context) {
-	a.pageHeader(c, "设置", "开机自启、自动备份与窗口关闭行为")
+	a.pageHeader(c, "设置", "开机自启、自动备份、快照目录与窗口关闭行为")
 	a.autoStartCard(c)
 	a.autoBackupCard(c)
+	a.localDirCard(c)
 	a.closeCard(c)
 }
 
@@ -1263,6 +1382,88 @@ func (a *app) autoBackupCard(c *ui.Context) {
 			}
 		})
 	})
+}
+
+// localDirCard 是本地快照目录设置：默认放数据目录，也可选其他磁盘。
+// 目录规则按 Windows 限制校验，避免备份时才发现路径不可写。
+func (a *app) localDirCard(c *ui.Context) {
+	dir := a.snapshotDir
+	if dir == "" {
+		dir = "（无法获取数据目录）"
+	}
+	card(c, func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			settingHead(c, iconBackup, "本地快照目录",
+				"快照默认放在数据目录；可改到空间更大的磁盘")
+			if ui.Button(c, "选择目录").Disabled(a.busy).Clicked() {
+				a.chooseLocalDir()
+			}
+			// 常驻显示：已在默认目录时置灰，方便知道可以一键切回默认。
+			if ui.Button(c, "恢复默认").Disabled(a.busy || a.cfg.LocalDir == "").Clicked() {
+				a.setLocalDir("")
+			}
+		})
+		ui.Divider(c)
+		ui.Text(c, dir).MinWidth(0).SingleLine()
+		fieldHint(c, "只支持 ASCII 字符与 Windows 合法路径名；切换后只显示新目录里的快照，旧快照不迁移。")
+	})
+}
+
+// chooseLocalDir 用系统目录选择框挑一个本地快照目录。
+func (a *app) chooseLocalDir() {
+	if a.busy {
+		return
+	}
+	cur := a.cfg.LocalDir
+	if cur == "" {
+		cur = a.snapshotDir
+	}
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:            a.win,
+		Title:             "选择本地快照目录",
+		DefaultPath:       cur,
+		Directory:         true,
+		CreateDirectories: true,
+	})
+	if err != nil {
+		a.showDialog("选择目录失败", err.Error())
+		a.win.Invalidate()
+		return
+	}
+	if len(paths) == 0 {
+		return
+	}
+	a.setLocalDir(paths[0])
+}
+
+// refreshSnapshotDir 按给定配置刷新界面展示与操作用的本地快照目录缓存。
+func (a *app) refreshSnapshotDir(cfg *config.Config) {
+	if dir, err := config.SnapshotsDirFor(cfg.LocalDir); err == nil {
+		a.snapshotDir = dir
+	}
+}
+
+// setLocalDir 校验并保存本地快照目录；空值表示恢复默认目录。
+func (a *app) setLocalDir(dir string) {
+	dir = strings.TrimSpace(dir)
+	if err := config.ValidateLocalDir(dir); err != nil {
+		a.showDialog("快照目录不可用", err.Error())
+		a.win.Invalidate()
+		return
+	}
+	resolved, err := config.SnapshotsDirFor(dir)
+	if err != nil {
+		a.showDialog("快照目录不可用", "无法创建或访问该目录："+err.Error())
+		a.win.Invalidate()
+		return
+	}
+	a.cfg.LocalDir = dir
+	if !a.persistConfig("本地快照目录") {
+		return
+	}
+	a.snapshotDir = resolved
+	a.refreshLocal()
+	a.toast("本地快照目录已更新。")
 }
 
 // autoStartCard 是开机自启卡片：开关走 MyGo 官方的登录自启实现，
@@ -1425,11 +1626,17 @@ func (a *app) snapshotRowView(c *ui.Context, r snapshotRow) {
 			}
 		})
 
+		if r.hasLocal && !r.hasRemote && a.remoteConfigured() {
+			if ui.Button(c, "上传到云端").Disabled(a.busy).Clicked() {
+				a.runUploadOne(r.name)
+			}
+		}
 		if ui.Button(c, "恢复").Disabled(a.busy).Clicked() {
 			a.beginRestore(r.name, !r.hasLocal)
 		}
 		dangerButton(c, "删除", a.busy, func() {
 			a.deleteTarget = r.name
+			a.deleteScope = r.scope()
 			a.askDelete = true
 		})
 	})
@@ -1493,12 +1700,31 @@ func agoLabel(stamp string) string {
 	}
 }
 
+// 删除确认框的范围标记：按快照实际存在的一侧或两侧给提示。
+const (
+	scopeBoth   = "both"   // 本地与云端都有，两侧同名快照一起删
+	scopeLocal  = "local"  // 仅本地存在，云端不受影响
+	scopeRemote = "remote" // 仅云端存在，本地不受影响
+)
+
 // snapshotRow 是合并后快照列表的一行。
 type snapshotRow struct {
 	name      string
 	meta      string
 	hasLocal  bool
 	hasRemote bool
+}
+
+// scope 返回删除确认框用的范围标记。
+func (r snapshotRow) scope() string {
+	switch {
+	case r.hasLocal && r.hasRemote:
+		return scopeBoth
+	case r.hasLocal:
+		return scopeLocal
+	default:
+		return scopeRemote
+	}
 }
 
 // location 返回快照的存在位置标记：两侧都有 → "本地+云端"，否则单侧。
@@ -1550,11 +1776,13 @@ func (a *app) refreshSnapshots() {
 // 若复用 busy，备份/删除结束后所有操作按钮会被“顺手刷新”长期锁死。
 func (a *app) fetchRemoteQuiet() {
 	if a.remoteLoading {
+		a.remoteRefreshPending = true
 		return
 	}
 	// 记录本次请求所属目标：返回时若已切换地址，丢弃旧结果，避免串台。
 	key := a.remoteKey
 	a.remoteLoading = true
+	a.remoteRefreshPending = false
 	a.remoteErr = ""
 	a.win.Invalidate()
 	win := a.win
@@ -1565,6 +1793,10 @@ func (a *app) fetchRemoteQuiet() {
 			if a.remoteKey != key {
 				// 期间换了 WebDAV 目标，本次结果属于旧服务器，丢弃。
 				a.win.Invalidate()
+				if a.remoteRefreshPending {
+					a.remoteRefreshPending = false
+					a.fetchRemoteQuiet()
+				}
 				return
 			}
 			if err != nil {
@@ -1573,6 +1805,11 @@ func (a *app) fetchRemoteQuiet() {
 				a.remoteSnapshots = res
 			}
 			a.win.Invalidate()
+			// 上传结束时可能撞上仍在进行的旧请求：等它返回后再拉一次新列表。
+			if a.remoteRefreshPending {
+				a.remoteRefreshPending = false
+				a.fetchRemoteQuiet()
+			}
 		})
 	}()
 }
@@ -1687,16 +1924,28 @@ func (a *app) alertsView(c *ui.Context) {
 	}
 	if a.askDelete {
 		name := a.deleteTarget
-		a.confirmView(c, &a.askDelete, "删除快照",
-			fmt.Sprintf("本地与云端的同名快照都会删除，且不可撤销：%s", name),
+		prompt := fmt.Sprintf("本地与云端的同名快照都会删除，且不可撤销：%s", name)
+		switch a.deleteScope {
+		case scopeLocal:
+			prompt = fmt.Sprintf("这份快照只在本地，删除后云端不受影响，且不可撤销：%s", name)
+		case scopeRemote:
+			prompt = fmt.Sprintf("这份快照只在云端，删除后本地不受影响，且不可撤销：%s", name)
+		}
+		a.confirmView(c, &a.askDelete, "删除快照", prompt,
 			"删除", func() {
 				a.deleteTarget = ""
+				a.deleteScope = ""
 				a.runSnapshotOp(func() (string, error) {
 					res, err := a.svc.DeleteSnapshot(name)
 					if err != nil {
 						return "", err
 					}
-					return fmt.Sprintf("已删除 %s（本地 %s，云端 %s）", name, res.Local, res.Remote), nil
+					msg := fmt.Sprintf("已删除 %s（本地%s，云端%s）", name,
+						deleteStatusLabel(res.Local), deleteStatusLabel(res.Remote))
+					if len(res.Errors) > 0 {
+						msg += "：" + strings.Join(res.Errors, "；")
+					}
+					return msg, nil
 				})
 			})
 	}
@@ -1723,6 +1972,9 @@ func (a *app) alertsView(c *ui.Context) {
 	// 取消确认框会盖住进度框；同时渲染两个 Modal 会叠加两层遮罩，只显示确认框。
 	if a.backingUp {
 		a.backupProgressView(c)
+	}
+	if a.uploading {
+		a.uploadProgressView(c)
 	}
 	if a.restoring && !a.askCancelRestore {
 		a.restoreProgressView(c)
@@ -1751,6 +2003,7 @@ func (a *app) alertsView(c *ui.Context) {
 				a.cfg = cfg
 				a.password = ""
 				a.selection = allSelectedFromCfg(cfg, a.sources)
+				a.refreshSnapshotDir(cfg)
 				a.remoteSnapshots = nil
 				a.remoteErr = ""
 				a.remoteKey = remoteIdentity(cfg)
@@ -1801,9 +2054,37 @@ func (a *app) doBackup(ctx context.Context) (string, []string, error) {
 		return "", nil, err
 	}
 	if res.Skipped {
-		return "内容与上次一致，已跳过", nil, nil
+		msg, warn := skipOutcome(res)
+		return msg, warn, nil
 	}
-	return fmt.Sprintf("%s（%d 个文件，%s），已上传云端", res.Filename, res.Files, res.Size), res.Warnings, nil
+	msg := fmt.Sprintf("%s（%d 个文件，%s）", res.Filename, res.Files, res.Size)
+	outcome, uploadWarn := uploadOutcome(res)
+	return msg + "，" + outcome, append(res.Warnings, uploadWarn...), nil
+}
+
+// uploadOutcome 归纳一次备份在上传侧的结局：已上传云端 / 上传失败但本地已保存 / 仅保存本地。
+// 返回的 warnings 需要随提示展示（如上传失败原因）。
+func uploadOutcome(res *appservice.BackupResult) (outcome string, warnings []string) {
+	switch {
+	case res.Uploaded:
+		return "已上传云端", nil
+	case res.UploadErr != "":
+		return "已保存本地，上传云端失败", []string{res.UploadErr}
+	default:
+		return "仅保存本地", nil
+	}
+}
+
+// skipOutcome 归纳「内容与上次一致、跳过写入」时的提示与警告。
+func skipOutcome(res *appservice.BackupResult) (string, []string) {
+	switch {
+	case res.Uploaded:
+		return "内容与上次一致，已上传到云端", nil
+	case res.UploadErr != "":
+		return "内容与上次一致，本地快照已存在，上传到云端失败", []string{res.UploadErr}
+	default:
+		return "内容与上次一致，已跳过", nil
+	}
 }
 
 // runSnapshotOp 在后台执行会改动快照列表的操作（备份/删除），结束后同时刷新
@@ -1824,6 +2105,35 @@ func (a *app) runSnapshotOp(op func() (string, error)) {
 				a.toast(msg)
 			}
 			a.afterBackupReload()
+			a.refreshRemoteAuto()
+		})
+	}()
+}
+
+// pruneRemoteToKeep 在后台按当前保留份数清理云端，完成后刷新列表。
+// 调小份数后云端也要跟着收缩，否则合并列表仍会多出仅云端的旧快照。
+func (a *app) pruneRemoteToKeep() {
+	if a.remotePruning || a.busy || !a.remoteConfigured() {
+		return
+	}
+	cfg := *a.cfg
+	if a.password != "" {
+		cfg.Remote.Password = a.password
+	}
+	a.remotePruning = true
+	win := a.win
+	go func() {
+		removed, err := a.svc.PruneRemoteToKeep(&cfg)
+		win.Update(func() {
+			a.remotePruning = false
+			if err != nil {
+				// 清理失败不打扰用户，下次备份仍会按份数处理。
+				a.win.Invalidate()
+				return
+			}
+			if removed > 0 {
+				a.toast(fmt.Sprintf("已清理 %d 份云端旧快照", removed))
+			}
 			a.refreshRemoteAuto()
 		})
 	}()
@@ -1963,6 +2273,172 @@ func (a *app) backupProgressView(c *ui.Context) {
 					OnClick(func() {
 						a.backupCancelling = true
 						a.backupCancel()
+						a.win.Invalidate()
+					})
+			})
+		})
+	})
+}
+
+// runUploadAll 把云端缺失的本地快照全部上传。
+func (a *app) runUploadAll() {
+	// 先按当前保留份数清理本地：列表里可能还留着调小份数前的超额快照，
+	// 若一起上传，云端清理后仍会剩「仅本地」条目，按钮就永远不会消失。
+	a.svc.PruneLocalToKeep()
+	a.refreshLocal()
+	var names []string
+	for _, r := range a.mergedSnapshotRows() {
+		if r.hasLocal && !r.hasRemote {
+			names = append(names, r.name)
+		}
+	}
+	a.runUpload(names)
+}
+
+// runUploadOne 把单份本地快照上传到云端。
+func (a *app) runUploadOne(name string) {
+	a.runUpload([]string{name})
+}
+
+// runUpload 在后台把指定本地快照上传到云端，进度弹框按文件数显示。
+func (a *app) runUpload(names []string) {
+	if a.busy || len(names) == 0 {
+		return
+	}
+	if !a.remoteConfigured() {
+		a.showDialog("无法上传", "请先在「WebDAV 设置」里填写完整的服务器地址、账户和密码。")
+		a.win.Invalidate()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.busy = true
+	a.uploading = true
+	a.uploadDlgOpen = true
+	a.uploadDone, a.uploadTotal = 0, len(names)
+	a.uploadName = ""
+	a.uploadStart = time.Now()
+	a.uploadCancel = cancel
+	a.uploadCancelling = false
+	cfg := *a.cfg
+	if a.password != "" {
+		cfg.Remote.Password = a.password
+	}
+	win := a.win
+	go func() {
+		defer cancel()
+		res, err := a.svc.UploadSnapshots(ctx, &cfg, names, func(done, total int, name string) {
+			win.Update(func() {
+				a.uploadDone, a.uploadTotal, a.uploadName = done, total, name
+				// 每个文件开始时字节进度归零；结束时进度条也已按文件数推进。
+				a.uploadBytesDone, a.uploadBytesTotal = 0, 0
+				a.win.Invalidate()
+			})
+		}, func(done, total int64) {
+			win.Update(func() {
+				a.uploadBytesDone, a.uploadBytesTotal = done, total
+				a.win.Invalidate()
+			})
+		})
+		win.Update(func() {
+			a.busy = false
+			a.uploading = false
+			a.uploadDlgOpen = false
+			a.uploadCancel = nil
+			a.uploadCancelling = false
+			switch {
+			case errors.Is(err, context.Canceled):
+				a.toast("已取消上传。")
+			case err != nil:
+				a.showDialog("上传失败", err.Error())
+			default:
+				msg := fmt.Sprintf("上传完成：成功 %d 份", res.Uploaded)
+				if res.Failed > 0 {
+					msg += fmt.Sprintf("，失败 %d 份", res.Failed)
+				}
+				a.toastWarn(msg, res.Errors)
+			}
+			a.afterBackupReload()
+			a.refreshRemoteAuto()
+		})
+	}()
+}
+
+// uploadProgressValue 返回上传进度：已完成的文件数加上当前文件的字节比例。
+func (a *app) uploadProgressValue() float64 {
+	if a.uploadTotal <= 0 {
+		return -1
+	}
+	within := 0.0
+	if a.uploadBytesTotal > 0 {
+		within = float64(a.uploadBytesDone) / float64(a.uploadBytesTotal)
+	}
+	value := (float64(a.uploadDone) + within) / float64(a.uploadTotal)
+	if value > 1 {
+		return 1
+	}
+	return value
+}
+
+// uploadShortStatus 是侧边栏里的上传状态，关掉弹框后仍能看到进度。
+func (a *app) uploadShortStatus() string {
+	if a.uploadCancelling {
+		return "正在取消上传…"
+	}
+	if a.uploadTotal > 0 {
+		status := fmt.Sprintf("上传中 %d/%d", a.uploadDone, a.uploadTotal)
+		if v := a.uploadProgressValue(); v >= 0 {
+			status += fmt.Sprintf("（%d%%）", int(v*100))
+		}
+		return status
+	}
+	return "正在上传到云端…"
+}
+
+// uploadStatusText 是上传进度弹框里的状态行。
+func (a *app) uploadStatusText() string {
+	if a.uploadCancelling {
+		return "已请求取消…"
+	}
+	if a.uploadName != "" {
+		n := a.uploadDone + 1
+		if n > a.uploadTotal {
+			n = a.uploadTotal
+		}
+		text := fmt.Sprintf("正在上传 %d / %d：%s", n, a.uploadTotal, a.uploadName)
+		if v := a.uploadProgressValue(); v >= 0 {
+			text += fmt.Sprintf("（%d%%）", int(v*100))
+		}
+		return text
+	}
+	return "正在连接网盘，准备上传…"
+}
+
+// uploadProgressView 渲染上传进度弹框。取消后已上传的文件保留。
+func (a *app) uploadProgressView(c *ui.Context) {
+	t := c.Theme()
+	compactModal(c, &a.uploadDlgOpen, func() {
+		ui.Column(c).MinWidth(400).Gap(10).Children(func() {
+			ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "正在上传到云端").Bold().FontSize(15).Grow(1)
+				closeButton(c, "关闭进度窗口", "关闭窗口，上传会在后台继续", func() {
+					a.uploadDlgOpen = false
+				})
+			})
+			ui.Progress(c, a.uploadProgressValue())
+			ui.Text(c, a.uploadStatusText()).FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, fmt.Sprintf("已用时 %.0f 秒", time.Since(a.uploadStart).Seconds())).
+				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+			ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Padding(6, 0, 0, 0).Children(func() {
+				ui.Text(c, "取消只停止后续文件，已上传的快照会保留。").
+					FontSize(t.FontSize - 2).TextColor(t.TextMuted).Grow(1)
+				label := "取消上传"
+				if a.uploadCancelling {
+					label = "正在取消…"
+				}
+				ui.Button(c, label).Disabled(a.uploadCancelling || a.uploadCancel == nil).
+					OnClick(func() {
+						a.uploadCancelling = true
+						a.uploadCancel()
 						a.win.Invalidate()
 					})
 			})
@@ -2548,6 +3024,7 @@ func (a *app) afterBackupReload() {
 		a.cfg.AutoBackup = form.AutoBackup
 		a.cfg.AutoBackupHours = form.AutoBackupHours
 	}
+	a.refreshSnapshotDir(a.cfg)
 	a.refreshLocal()
 	a.win.Invalidate()
 }
@@ -2643,9 +3120,12 @@ func (a *app) startBackup() {
 			case err != nil:
 				a.showDialog("备份失败", err.Error())
 			case res != nil && res.Skipped:
-				a.toast("内容与上次备份一致，已跳过打包上传。")
+				msg, warn := skipOutcome(res)
+				a.toastWarn(msg+"。", warn)
 			case res != nil:
-				a.toastWarn(fmt.Sprintf("%s（%d 个文件，%s），已上传云端", res.Filename, res.Files, res.Size), res.Warnings)
+				msg := fmt.Sprintf("%s（%d 个文件，%s）", res.Filename, res.Files, res.Size)
+				outcome, uploadWarn := uploadOutcome(res)
+				a.toastWarn(msg+"，"+outcome, append(res.Warnings, uploadWarn...))
 			}
 			a.afterBackupReload()
 			if err == nil {
@@ -2751,4 +3231,20 @@ func boolOnOff(b bool) string {
 		return "已开启"
 	}
 	return "已关闭"
+}
+
+// deleteStatusLabel 把 DeleteResult 的状态常量转成提示里的中文。
+func deleteStatusLabel(status string) string {
+	switch status {
+	case appservice.StatusDeleted:
+		return "已删除"
+	case appservice.StatusAbsent:
+		return "不存在"
+	case appservice.StatusSkipped:
+		return "未启用"
+	case appservice.StatusFailed:
+		return "失败"
+	default:
+		return status
+	}
 }

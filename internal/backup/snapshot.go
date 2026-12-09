@@ -214,12 +214,13 @@ func SaveBytes(path string, data []byte) error {
 }
 
 // SaveLocal 把快照写入本地快照目录，返回完整路径。
-func SaveLocal(snap *Snapshot) (string, error) {
-	dir, err := localSnapshotsDir()
+// dir 为空时使用默认目录，非空时写入指定目录。
+func SaveLocal(dir string, snap *Snapshot) (string, error) {
+	resolved, err := config.SnapshotsDirFor(dir)
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, snap.Filename)
+	path := filepath.Join(resolved, snap.Filename)
 	if err := os.WriteFile(path, snap.Data, 0o600); err != nil {
 		return "", err
 	}

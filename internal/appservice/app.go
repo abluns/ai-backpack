@@ -42,6 +42,19 @@ func (a *App) GetConfig() (*config.Config, error) {
 	return config.LoadOrCreate()
 }
 
+// loadSnapshotDir 读取配置并解析本地快照目录，供需要「配置 + 本地目录」的操作共用。
+func loadSnapshotDir() (*config.Config, string, error) {
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return nil, "", err
+	}
+	dir, err := config.SnapshotsDirFor(cfg.LocalDir)
+	if err != nil {
+		return nil, "", err
+	}
+	return cfg, dir, nil
+}
+
 // SourceSelectionInfo 是界面渲染备份内容多选框所需的数据。
 type SourceSelectionInfo struct {
 	ID    string              `json:"id"`
@@ -115,8 +128,12 @@ type BackupResult struct {
 	Files    int    `json:"files"`
 	Size     string `json:"size"`
 	Local    string `json:"local"`
-	// Skipped 表示内容与最近一次成功上传的快照一致，本次没有打包也没有上传。
+	// Skipped 表示内容与上次本地快照一致，本次没有写入新的本地文件。
 	Skipped bool `json:"skipped,omitempty"`
+	// Uploaded 表示本次快照已同步到云端（可能是新上传，也可能是指定快照上传）。
+	Uploaded bool `json:"uploaded,omitempty"`
+	// UploadErr 非空表示本地快照已保存，但上传云端失败；本地备份仍算成功。
+	UploadErr string `json:"uploadError,omitempty"`
 	// Warnings 是备份成功但值得告知的信息，例如目标在主目录外的链接未被记录。
 	Warnings []string `json:"warnings,omitempty"`
 }
@@ -161,7 +178,7 @@ func validateWebDAVURL(raw string) error {
 	return nil
 }
 
-// Backup 打包本机配置并上传。上传前先校验并测试 WebDAV，通过后才产生本地备份。
+// Backup 打包本机配置并保存本地快照；云端上传可用时一并上传。
 func (a *App) Backup() (*BackupResult, error) {
 	return a.BackupContext(context.Background(), nil, nil, nil)
 }
@@ -170,6 +187,9 @@ func (a *App) Backup() (*BackupResult, error) {
 // cfgOverride 非 nil 时用它（表单里刚填但未保存的地址/密码也能直接备份），
 // 否则从磁盘读取。onStage 在进入新阶段时回调："prepare" 收集打包、"upload" 上传；
 // onProgress 在上传时回调 (已发送字节, 总字节)。两个回调都可为 nil。
+//
+// 本地写入是成功判据：打包并写入本地快照后才尝试上传。未配置 WebDAV、
+// 关闭云端上传或上传失败都不影响本次本地备份，只在结果里给出 UploadErr。
 func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 	onStage func(stage string), onProgress func(done, total int64)) (*BackupResult, error) {
 	stage := func(s string) {
@@ -188,13 +208,6 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 			return nil, err
 		}
 		cfg = loaded
-	}
-	if err := ValidateRemote(cfg); err != nil {
-		return nil, err
-	}
-	client := NewClient(cfg)
-	if err := client.TestConnection(); err != nil {
-		return nil, fmt.Errorf("WebDAV 连接失败，请检查地址、账号和密码：%w", err)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -222,44 +235,64 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 		return nil, err
 	}
 
-	// 内容与上次成功上传的快照一致时不再打包上传，避免自动备份天天堆一份相同的快照。
-	// 只有能确认云端仍存有那份快照时才跳过，否则照常上传（例如用户删了云端快照）。
+	localDir, err := config.SnapshotsDirFor(cfg.LocalDir)
+	if err != nil {
+		return nil, err
+	}
+	localPath := filepath.Join(localDir, cfg.LastBackupName)
+
+	// 内容与上次本地快照一致且该文件仍在时，不再写入本地；有云端时只检查/上传。
+	// 云端是否还存有那份快照用列表差异判断，不依赖持久化上传队列。
 	if ShouldSkipBackup(cfg, snap.Fingerprint) {
-		if remoteHas(client, remoteDirOf(cfg), cfg.LastBackupName) {
+		if _, statErr := os.Stat(localPath); statErr == nil {
+			res := &BackupResult{
+				Filename: cfg.LastBackupName,
+				Files:    snap.Files,
+				Size:     formatSize(int64(len(snap.Data))),
+				Local:    localPath,
+				Skipped:  true,
+				Warnings: snap.Warnings,
+			}
+			if UploadEnabled(cfg) {
+				client := NewClient(cfg)
+				if !remoteHas(client, remoteDirOf(cfg), cfg.LastBackupName) {
+					name := cfg.LastBackupName
+					stage("upload")
+					uploaded, uploadErr := a.uploadLocalMirror(ctx, cfg, name, onProgress)
+					res.Uploaded = uploaded
+					if uploaded {
+						cfg.LastUpload = time.Now().Format(config.TimeLayout)
+					}
+					if uploadErr != nil {
+						if ctx.Err() != nil {
+							return nil, ctx.Err()
+						}
+						res.UploadErr = uploadErr.Error()
+					}
+				} else {
+					// 云端已有这份快照：不重复上传，但仍按当前份数清理云端旧快照，
+					// 否则调小份数后云端会一直留着超额文件。
+					pruneRemoteSnapshots(client, remoteDirOf(cfg), cfg.KeepSnapshots,
+						nameSet([]string{cfg.LastBackupName}))
+				}
+			}
 			cfg.LastBackup = time.Now().Format(config.TimeLayout)
 			if err := config.Save(cfg); err != nil {
 				return nil, err
 			}
-			return &BackupResult{
-				Filename: cfg.LastBackupName,
-				Files:    snap.Files,
-				Size:     formatSize(int64(len(snap.Data))),
-				Local:    "",
-				Skipped:  true,
-			}, nil
+			// 内容未变时不写入新文件，但保留份数可能刚被调小，仍需按当前份数清理。
+			pruneLocalSnapshotsIn(localDir, cfg.KeepSnapshots, cfg.LastBackupName)
+			return res, nil
 		}
 	}
 
-	local, err := backup.SaveLocal(snap)
+	local, err := backup.SaveLocal(cfg.LocalDir, snap)
 	if err != nil {
 		return nil, err
 	}
-	PruneLocalSnapshots(cfg.KeepSnapshots, snap.Filename)
+	pruneLocalSnapshotsIn(localDir, cfg.KeepSnapshots, snap.Filename)
 
-	remoteDir := remoteDirOf(cfg)
-	if err := client.MkdirAll(remoteDir); err != nil {
-		return nil, fmt.Errorf("创建远端目录: %w", err)
-	}
-	stage("upload")
-	if err := client.UploadContextProgress(ctx, remoteDir+"/"+snap.Filename, snap.Data, onProgress); err != nil {
-		return nil, fmt.Errorf("上传快照: %w", err)
-	}
-
-	// 按保留份数清理最旧的云端快照；清理失败不影响本次备份。
-	if cfg.KeepSnapshots > 0 {
-		pruneRemoteSnapshots(client, remoteDir, cfg.KeepSnapshots)
-	}
-
+	// 本地写入成功即视为备份成功：先落状态，再尝试上传云端。
 	cfg.LastBackup = time.Now().Format(config.TimeLayout)
 	cfg.LastFingerprint = snap.Fingerprint
 	cfg.LastBackupName = snap.Filename
@@ -267,13 +300,83 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 		return nil, err
 	}
 
-	return &BackupResult{
+	res := &BackupResult{
 		Filename: snap.Filename,
 		Files:    snap.Files,
 		Size:     formatSize(int64(len(snap.Data))),
 		Local:    local,
 		Warnings: snap.Warnings,
-	}, nil
+	}
+	if !UploadEnabled(cfg) {
+		return res, nil
+	}
+
+	stage("upload")
+	if err := uploadToRemote(ctx, cfg, snap.Filename, snap.Data, onProgress); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		res.UploadErr = err.Error()
+		return res, nil
+	}
+	res.Uploaded = true
+	cfg.LastUpload = time.Now().Format(config.TimeLayout)
+	if err := config.Save(cfg); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// UploadEnabled 报告当前配置是否应当上传云端：WebDAV 配置完整且用户没有关闭上传。
+// 这只决定备份时是否自动上传；手动「上传到云端」仍可在配置完整时执行。
+func UploadEnabled(cfg *config.Config) bool {
+	return !cfg.Remote.UploadDisabled && ValidateRemote(cfg) == nil
+}
+
+// uploadToRemote 把一份快照数据上传到云端，成功后按保留份数清理云端旧快照；
+// 本次上传的文件名会被保护，不会刚传完就被清理。
+func uploadToRemote(ctx context.Context, cfg *config.Config, name string, data []byte,
+	onProgress func(done, total int64)) error {
+	client := NewClient(cfg)
+	remoteDir := remoteDirOf(cfg)
+	if err := client.MkdirAll(remoteDir); err != nil {
+		return fmt.Errorf("创建云端目录失败: %w", err)
+	}
+	if err := uploadOne(ctx, client, remoteDir, name, data, onProgress); err != nil {
+		return err
+	}
+	pruneRemoteSnapshots(client, remoteDir, cfg.KeepSnapshots, nameSet([]string{name}))
+	return nil
+}
+
+// uploadOne 把一份数据上传到已建好的远端目录下；上传失败的提示文案在此统一。
+func uploadOne(ctx context.Context, client *webdav.Client, remoteDir, name string, data []byte,
+	onProgress func(done, total int64)) error {
+	if err := client.UploadContextProgress(ctx, remoteDir+"/"+name, data, onProgress); err != nil {
+		return fmt.Errorf("上传云端失败: %w", err)
+	}
+	return nil
+}
+
+// uploadLocalMirror 把本地已有快照上传到云端。云端已存在时也直接覆盖上传，
+// 内容相同不会造成数据损坏。
+func (a *App) uploadLocalMirror(ctx context.Context, cfg *config.Config, name string,
+	onProgress func(done, total int64)) (bool, error) {
+	if !ValidSnapshotName(name) {
+		return false, fmt.Errorf("非法的快照文件名: %q", name)
+	}
+	dir, err := config.SnapshotsDirFor(cfg.LocalDir)
+	if err != nil {
+		return false, err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return false, err
+	}
+	if err := uploadToRemote(ctx, cfg, name, data, onProgress); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // remoteDirOf 返回云端根目录，未配置时用默认值。
@@ -284,8 +387,8 @@ func remoteDirOf(cfg *config.Config) string {
 	return defaultRemoteDir
 }
 
-// ShouldSkipBackup 报告本次内容是否与上次成功上传的一致（可直接跳过打包与上传）。
-// 只比内容指纹与快照名；云端是否还存有那份快照由调用方再确认。
+// ShouldSkipBackup 报告本次内容是否与上次本地快照的一致（可跳过重复写入）。
+// 只比内容指纹与快照名；本地文件是否还在、云端是否已备份由调用方确认。
 func ShouldSkipBackup(cfg *config.Config, fingerprint string) bool {
 	return fingerprint != "" && cfg.LastFingerprint == fingerprint && cfg.LastBackupName != ""
 }
@@ -304,17 +407,13 @@ func remoteHas(client *webdav.Client, remoteDir, name string) bool {
 	return false
 }
 
-// PruneLocalSnapshots 按保留份数清理最旧的本地快照（与云端共用同一个份数）。
+// pruneLocalSnapshotsIn 按保留份数清理指定目录下最旧的本地快照。
 // 快照名以时间戳命名，字典序即时间序；清理失败静默忽略。
-func PruneLocalSnapshots(keep int, justSaved string) {
+func pruneLocalSnapshotsIn(dir string, keep int, justSaved string) {
 	if keep < 1 {
 		return
 	}
 	keep = config.NormalizeKeep(keep)
-	dir, err := config.SnapshotsDir()
-	if err != nil {
-		return
-	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -329,24 +428,45 @@ func PruneLocalSnapshots(keep int, justSaved string) {
 		return
 	}
 	sort.Strings(names)
-	for _, name := range names[:len(names)-keep] {
+	// 需要删除 len(names)-keep 份。若刚写入的那份恰好排在待删区（时钟回拨等），
+	// 跳过它并继续删下一份，保证清理后正好剩 keep 份，而不是 keep+1 份。
+	remove := len(names) - keep
+	for _, name := range names {
+		if remove == 0 {
+			break
+		}
 		if name == justSaved {
 			continue
 		}
-		_ = os.Remove(filepath.Join(dir, name))
+		// 删除失败不消耗配额：跳过这份继续删更早的，仍能收敛到 keep 份。
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			continue
+		}
+		remove--
 	}
 }
 
+// nameSet 把名字切片转成集合，供 pruneRemoteSnapshots 保护刚上传的快照。
+func nameSet(names []string) map[string]bool {
+	set := make(map[string]bool, len(names))
+	for _, name := range names {
+		set[name] = true
+	}
+	return set
+}
+
 // pruneRemoteSnapshots 按 keep 份保留云端快照，删除更早的（份数与本地共用）。
+// protect 中的名字不会被删除：手动上传的旧快照刚传完就被清理会让用户困惑。
 // 快照名以时间戳命名，字典序即时间序；清理失败静默忽略，不影响备份。
-func pruneRemoteSnapshots(client *webdav.Client, remoteDir string, keep int) {
+// 返回实际删除的份数。
+func pruneRemoteSnapshots(client *webdav.Client, remoteDir string, keep int, protect map[string]bool) int {
 	if keep < 1 {
-		return
+		return 0
 	}
 	keep = config.NormalizeKeep(keep)
 	files, err := client.List(remoteDir)
 	if err != nil {
-		return
+		return 0
 	}
 	var names []string
 	for _, f := range files {
@@ -355,12 +475,52 @@ func pruneRemoteSnapshots(client *webdav.Client, remoteDir string, keep int) {
 		}
 	}
 	if len(names) <= keep {
-		return
+		return 0
 	}
 	sort.Strings(names)
-	for _, name := range names[:len(names)-keep] {
-		_ = client.Delete(remoteDir + "/" + name)
+	remove := len(names) - keep
+	removed := 0
+	for _, name := range names {
+		if remove == 0 {
+			break
+		}
+		if protect[name] {
+			continue
+		}
+		// 删除失败不消耗配额：跳过这份继续删更早的，仍能收敛到 keep 份。
+		if err := client.Delete(remoteDir + "/" + name); err != nil {
+			continue
+		}
+		removed++
+		remove--
 	}
+	return removed
+}
+
+// PruneLocalToKeep 按当前配置的目录与保留份数清理本地快照，保留最新的若干份。
+// 改了保留份数后应立即调用，否则旧的超额快照会一直留在列表里。
+func (a *App) PruneLocalToKeep() {
+	cfg, dir, err := loadSnapshotDir()
+	if err != nil {
+		return
+	}
+	pruneLocalSnapshotsIn(dir, cfg.KeepSnapshots, "")
+}
+
+// PruneRemoteToKeep 按当前保留份数清理云端快照，返回删除的份数。
+// WebDAV 未配置完整时不做任何事；cfgOverride 非 nil 时用它表单里的连接信息。
+func (a *App) PruneRemoteToKeep(cfgOverride *config.Config) (int, error) {
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return 0, err
+	}
+	if cfgOverride != nil {
+		cfg.Remote = cfgOverride.Remote
+	}
+	if ValidateRemote(cfg) != nil {
+		return 0, nil
+	}
+	return pruneRemoteSnapshots(NewClient(cfg), remoteDirOf(cfg), cfg.KeepSnapshots, nil), nil
 }
 
 // RemoteSnapshot 是远端快照列表项。
@@ -394,6 +554,87 @@ func (a *App) ListRemoteSnapshots() ([]RemoteSnapshot, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
 	return out, nil
+}
+
+// UploadSyncResult 是上传本地快照的结果。
+type UploadSyncResult struct {
+	Total    int      `json:"total"`
+	Uploaded int      `json:"uploaded"`
+	Failed   int      `json:"failed"`
+	Errors   []string `json:"errors,omitempty"`
+}
+
+// UploadSnapshots 把指定的本地快照上传到云端。允许覆盖同名文件，
+// 内容一致时覆盖不会造成损坏，也省去一次云端列表请求。
+// cfgOverride 非 nil 时用它表单里刚填的 WebDAV 连接信息，其余状态仍以磁盘为准。
+// onProgress 在每个文件开始/结束时回调 (done, total, name)，可为 nil；
+// onBytes 在当前文件上传时回调 (已发送字节, 该文件总字节)，可为 nil。
+// ctx 取消时停止后续文件，已上传的保留。
+func (a *App) UploadSnapshots(ctx context.Context, cfgOverride *config.Config, names []string,
+	onProgress func(done, total int, name string), onBytes func(done, total int64)) (*UploadSyncResult, error) {
+	cfg, err := config.LoadOrCreate()
+	if err != nil {
+		return nil, err
+	}
+	if cfgOverride != nil {
+		cfg.Remote = cfgOverride.Remote
+	}
+	if err := ValidateRemote(cfg); err != nil {
+		return nil, fmt.Errorf("请先完成 WebDAV 配置：%w", err)
+	}
+	dir, err := config.SnapshotsDirFor(cfg.LocalDir)
+	if err != nil {
+		return nil, err
+	}
+	client := NewClient(cfg)
+	remoteDir := remoteDirOf(cfg)
+	if err := client.MkdirAll(remoteDir); err != nil {
+		return nil, fmt.Errorf("创建云端目录失败: %w", err)
+	}
+	result := &UploadSyncResult{Total: len(names)}
+	progress := func(done int, name string) {
+		if onProgress != nil {
+			onProgress(done, len(names), name)
+		}
+	}
+	for i, name := range names {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		progress(i, name)
+		if !ValidSnapshotName(name) {
+			result.Failed++
+			result.Errors = append(result.Errors, "跳过非法文件名："+name)
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			result.Failed++
+			result.Errors = append(result.Errors, name+"："+err.Error())
+			continue
+		}
+		if onBytes != nil {
+			onBytes(0, int64(len(data)))
+		}
+		if err := uploadOne(ctx, client, remoteDir, name, data, onBytes); err != nil {
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			result.Failed++
+			result.Errors = append(result.Errors, name+"："+err.Error())
+			continue
+		}
+		result.Uploaded++
+		progress(i+1, name)
+	}
+	pruneRemoteSnapshots(client, remoteDir, cfg.KeepSnapshots, nameSet(names))
+	if result.Uploaded > 0 {
+		cfg.LastUpload = time.Now().Format(config.TimeLayout)
+		if err := config.Save(cfg); err != nil {
+			return result, err
+		}
+	}
+	return result, nil
 }
 
 // RestoreResult 是恢复操作的返回结果。
@@ -443,15 +684,11 @@ func peekData(data []byte, key string) (*SnapshotInfo, error) {
 
 // PeekLocal 读取本地快照的摘要，不解包文件。
 func (a *App) PeekLocal(name string) (*SnapshotInfo, error) {
-	dir, err := config.SnapshotsDir()
+	cfg, dir, err := loadSnapshotDir()
 	if err != nil {
 		return nil, err
 	}
 	data, err := os.ReadFile(filepath.Join(dir, name))
-	if err != nil {
-		return nil, err
-	}
-	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		return nil, err
 	}
@@ -471,7 +708,7 @@ func (a *App) PeekRemote(ctx context.Context, name string, onDownload func(done,
 		return nil, nil, err
 	}
 	var localPath string
-	if dir, dirErr := config.SnapshotsDir(); dirErr == nil {
+	if dir, dirErr := config.SnapshotsDirFor(cfg.LocalDir); dirErr == nil {
 		localPath = filepath.Join(dir, name)
 	}
 
@@ -534,15 +771,11 @@ func (a *App) RestoreFromRemote(ctx context.Context, name string, onProgress fun
 
 // RestoreLocal 从本地快照恢复。
 func (a *App) RestoreLocal(ctx context.Context, name string, onProgress func(done, total int)) (*RestoreResult, error) {
-	dir, err := config.SnapshotsDir()
+	cfg, dir, err := loadSnapshotDir()
 	if err != nil {
 		return nil, err
 	}
 	data, err := os.ReadFile(filepath.Join(dir, name))
-	if err != nil {
-		return nil, err
-	}
-	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		return nil, err
 	}
@@ -583,7 +816,7 @@ func (a *App) applySnapshot(ctx context.Context, data []byte, key string, onProg
 
 // ListLocalSnapshots 列出本地快照文件名。
 func (a *App) ListLocalSnapshots() ([]string, error) {
-	dir, err := config.SnapshotsDir()
+	_, dir, err := loadSnapshotDir()
 	if err != nil {
 		return nil, err
 	}
@@ -601,7 +834,15 @@ func (a *App) ListLocalSnapshots() ([]string, error) {
 	return out, nil
 }
 
-// DeleteResult 是删除操作的返回结果。Local/Remote 取值：deleted / absent / skipped / failed。
+// DeleteResult 各侧的删除状态取值。
+const (
+	StatusDeleted = "deleted" // 该侧文件已删除
+	StatusAbsent  = "absent"  // 该侧本来就没有这份快照
+	StatusSkipped = "skipped" // 该侧未启用（如云端未配置），未做任何操作
+	StatusFailed  = "failed"  // 该侧操作失败，可重试
+)
+
+// DeleteResult 是删除操作的返回结果。Local/Remote 取值见上方状态常量。
 type DeleteResult struct {
 	Name   string   `json:"name"`
 	Local  string   `json:"local"`
@@ -623,45 +864,60 @@ func ValidSnapshotName(name string) bool {
 	return strings.HasSuffix(name, ".zip") || strings.HasSuffix(name, ".zip.enc")
 }
 
-// DeleteSnapshot 删除指定快照。无论从本地还是云端列表触发，都同时删除两侧的同名文件，
-// 避免一侧残留形成孤儿。单侧失败不影响另一侧，结果逐侧报告，可重试。
+// DeleteSnapshot 删除指定快照。两侧都存在同名文件时一起删除；
+// 只有一侧存在时只删那一侧，另一侧不受影响。单侧失败不影响另一侧，
+// 结果逐侧报告，可重试。
 func (a *App) DeleteSnapshot(name string) (*DeleteResult, error) {
 	if !ValidSnapshotName(name) {
 		return nil, fmt.Errorf("非法的快照文件名: %q", name)
 	}
-	result := &DeleteResult{Name: name, Local: "absent", Remote: "skipped", Errors: []string{}}
+	result := &DeleteResult{Name: name, Local: StatusAbsent, Remote: StatusSkipped, Errors: []string{}}
 
-	dir, err := config.SnapshotsDir()
+	cfg, dir, err := loadSnapshotDir()
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, name)
-	if _, err := os.Stat(path); err == nil {
-		if err := os.Remove(path); err != nil {
-			result.Local = "failed"
+	localPath := filepath.Join(dir, name)
+	if _, err := os.Stat(localPath); err == nil {
+		if err := os.Remove(localPath); err != nil {
+			result.Local = StatusFailed
 			result.Errors = append(result.Errors, "本地删除失败: "+err.Error())
 		} else {
-			result.Local = "deleted"
+			result.Local = StatusDeleted
 		}
 	} else if !os.IsNotExist(err) {
-		result.Local = "failed"
+		result.Local = StatusFailed
 		result.Errors = append(result.Errors, "本地检查失败: "+err.Error())
 	}
 
-	cfg, err := config.LoadOrCreate()
-	if err != nil {
-		return nil, err
-	}
-	if cfg.Remote.URL == "" {
+	if ValidateRemote(cfg) != nil {
 		return result, nil
 	}
+	// 先确认云端确有同名文件再删：只有本地的那份不该向云端发 DELETE。
 	client := NewClient(cfg)
 	remoteDir := remoteDirOf(cfg)
+	files, err := client.List(remoteDir)
+	if err != nil {
+		result.Remote = StatusFailed
+		result.Errors = append(result.Errors, "云端列表获取失败: "+err.Error())
+		return result, nil
+	}
+	found := false
+	for _, f := range files {
+		if f.Name == name {
+			found = true
+			break
+		}
+	}
+	if !found {
+		result.Remote = StatusAbsent
+		return result, nil
+	}
 	if err := client.Delete(remoteDir + "/" + name); err != nil {
-		result.Remote = "failed"
+		result.Remote = StatusFailed
 		result.Errors = append(result.Errors, "云端删除失败: "+err.Error())
 	} else {
-		result.Remote = "deleted"
+		result.Remote = StatusDeleted
 	}
 	return result, nil
 }
