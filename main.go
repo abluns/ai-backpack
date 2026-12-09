@@ -952,13 +952,13 @@ func sourceChip(c *ui.Context, name string) {
 	})
 }
 
-// backupPage 是「备份与恢复」页：生成新快照、恢复历史版本与自动备份策略。
+// backupPage 是「备份与恢复」页：生成新快照与恢复历史版本。
+// 自动备份策略在「设置」页配置，本页只负责手动生成与恢复。
 func (a *app) backupPage(c *ui.Context) {
-	a.pageHeader(c, "备份与恢复", "生成新快照、恢复历史版本，或开启按间隔自动备份")
+	a.pageHeader(c, "备份与恢复", "生成新快照、恢复历史版本")
 
 	a.backupStatsCard(c)
 	a.snapshotsCard(c)
-	a.autoBackupCard(c)
 }
 
 // backupStatsCard 在页面顶部用四个数据格概括备份状态：最近备份、最近恢复、
@@ -991,35 +991,6 @@ func (a *app) statCell(c *ui.Context, icon *ui.SVG, label, value string, color u
 		ui.Column(c).Gap(2).MinWidth(0).Children(func() {
 			ui.Text(c, label).FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
 			ui.Text(c, value).FontSize(14).Bold().SingleLine()
-		})
-	})
-}
-
-// autoBackupCard 是自动备份设置：开关键与间隔放在同一表单里，关闭时禁用间隔选择。
-func (a *app) autoBackupCard(c *ui.Context) {
-	card(c, func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			accentBar(c)
-			ui.Text(c, "自动备份").Bold()
-			if a.cfg.AutoBackup {
-				statusBadge(c, "已开启", c.Theme().Success)
-			}
-		})
-		ui.Form(c, func() {
-			ui.Field(c, "启用", func() {
-				auto := a.cfg.AutoBackup
-				if ui.Switch(c, &auto).Changed() {
-					a.cfg.AutoBackup = auto
-					a.persistAuto()
-				}
-				fieldHint(c, "软件运行期间，到达间隔且当前没有任务时自动备份一次。")
-			})
-			ui.Field(c, "间隔", func() {
-				if ui.Select(c, &a.autoHours, autoHourOptions).Width(160).
-					Disabled(!a.cfg.AutoBackup).Changed() {
-					a.persistAuto()
-				}
-			})
 		})
 	})
 }
@@ -1231,10 +1202,11 @@ func (a *app) showFromTray() {
 	a.win.Invalidate()
 }
 
-// settingsPage 设置页：开机自启与窗口关闭行为。
+// settingsPage 设置页：开机自启、自动备份与窗口关闭行为。
 func (a *app) settingsPage(c *ui.Context) {
-	a.pageHeader(c, "设置", "开机自启与窗口关闭行为")
+	a.pageHeader(c, "设置", "开机自启、自动备份与窗口关闭行为")
 	a.autoStartCard(c)
+	a.autoBackupCard(c)
 	a.closeCard(c)
 }
 
@@ -1263,6 +1235,31 @@ func (a *app) closeCard(c *ui.Context) {
 				if a.persistConfig("设置") {
 					a.toast("设置已保存。")
 				}
+			}
+		})
+	})
+}
+
+// autoBackupCard 是自动备份设置，沿用设置页的行式卡片：
+// 第一行开关，第二行间隔；关闭自动备份时间隔下拉禁用。
+func (a *app) autoBackupCard(c *ui.Context) {
+	card(c, func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			settingHead(c, iconBackup, "自动备份",
+				"软件运行期间，到达间隔且当前没有任务时自动备份一次")
+			auto := a.cfg.AutoBackup
+			if ui.Switch(c, &auto).Changed() {
+				a.cfg.AutoBackup = auto
+				a.persistAuto()
+			}
+		})
+		ui.Divider(c)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			settingHead(c, iconClock, "备份间隔",
+				"关闭自动备份时仅保留设置，不会执行备份")
+			if ui.Select(c, &a.autoHours, autoHourOptions).Width(160).
+				Disabled(!a.cfg.AutoBackup).Changed() {
+				a.persistAuto()
 			}
 		})
 	})

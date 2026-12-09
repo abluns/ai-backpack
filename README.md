@@ -14,7 +14,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 - **本地副本**：每份快照上传成功后再存一份到本机，云端不可达时仍能恢复。
 - **内容未变则跳过**：与上次成功上传的快照内容一致时不重新打包上传，只更新备份时间。
 - **可选加密**：填写加密密钥后，快照以 AES-256-GCM 整体加密（PBKDF2-SHA256 派生），文件名带 `.enc`。
-- **自动备份**：软件运行期间按 1 / 3 / 6 / 12 / 24 / 72 小时间隔执行，任务冲突时自动跳过。
+- **自动备份**：在「设置」页开启后，软件运行期间按 1 / 3 / 6 / 12 / 24 / 72 小时间隔执行，任务冲突时自动跳过。
 - **保留份数**：本地与云端共用同一个份数（1 / 3 / 5 / 10 份，默认 3），备份成功后两侧各清理更旧的快照；不可达的一侧不受影响。
 - **恢复**：备份页顶部以四格概览展示最近备份 / 恢复时间与本地 / 云端快照数；列表合并展示本地与云端快照，图标标识所在位置；下载、写回都有进度，可随时取消；云端快照会缓存到本地，二次恢复不再重复下载。
 - **自动更新**：可在 GitHub / GitCode 之间切换更新源（默认 GitHub），只比较版本号、同版本不重复提示；GitHub 下载会在 5 秒内检测连通性与速度，不通或低于 100KB/s 时自动回退到 ghfast.top / gh-proxy.com 镜像（仅 GitHub release 附件，GitCode 不受影响）；下载后校验 SHA256，通过后由辅助进程覆盖 exe 并重启。
@@ -80,8 +80,8 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 需要 Go 1.27+。构建脚本会自动结束占用产物的同名进程，再编译并生成校验文件。
 
 ```powershell
-python build.py              # 版本号取自 main.go 的 appVersion
-python build.py 1.0.1        # 指定版本号
+python build.py              # 版本号取自 internal/config 的 AppVersion
+python build.py 1.0.2        # 指定版本号
 python build.py --fix        # 先 gofmt / goimports 再构建
 python build.py --skip-tests # 跳过单元测试
 python build.py --check      # 只做检查与测试，不产出二进制
