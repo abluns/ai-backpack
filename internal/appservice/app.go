@@ -19,13 +19,11 @@ import (
 	"github.com/abluns/ai-backpack/internal/webdav"
 )
 
+// defaultRemoteDir 是未配置时云端快照目录的默认值。
+const defaultRemoteDir = config.AppName
+
 // App 是暴露给界面的服务。
 type App struct{}
-
-const (
-	// defaultRemoteDir 是未配置时云端快照目录的默认值。
-	defaultRemoteDir = config.AppName
-)
 
 // NewApp 创建服务实例。
 func NewApp() *App { return &App{} }
@@ -323,7 +321,7 @@ func PruneLocalSnapshots(keep int, justSaved string) {
 	}
 	var names []string
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasPrefix(e.Name(), backup.SnapshotPrefix) {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), config.SnapshotPrefix) {
 			names = append(names, e.Name())
 		}
 	}
@@ -389,7 +387,7 @@ func (a *App) ListRemoteSnapshots() ([]RemoteSnapshot, error) {
 	}
 	var out []RemoteSnapshot
 	for _, f := range files {
-		if !strings.HasPrefix(f.Name, backup.SnapshotPrefix) {
+		if !strings.HasPrefix(f.Name, config.SnapshotPrefix) {
 			continue
 		}
 		out = append(out, RemoteSnapshot{Name: f.Name, Size: formatSize(f.Size), LastModified: f.LastModified})
@@ -595,7 +593,7 @@ func (a *App) ListLocalSnapshots() ([]string, error) {
 	}
 	var out []string
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasPrefix(e.Name(), backup.SnapshotPrefix) {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), config.SnapshotPrefix) {
 			out = append(out, e.Name())
 		}
 	}
@@ -619,7 +617,7 @@ func ValidSnapshotName(name string) bool {
 	if filepath.Base(name) != name {
 		return false
 	}
-	if !strings.HasPrefix(name, backup.SnapshotPrefix) {
+	if !strings.HasPrefix(name, config.SnapshotPrefix) {
 		return false
 	}
 	return strings.HasSuffix(name, ".zip") || strings.HasSuffix(name, ".zip.enc")

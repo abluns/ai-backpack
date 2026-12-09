@@ -20,34 +20,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/abluns/ai-backpack/internal/appservice"
-	"github.com/abluns/ai-backpack/internal/backup"
 	"github.com/abluns/ai-backpack/internal/config"
 	"github.com/abluns/ai-backpack/internal/restore"
 	"github.com/abluns/ai-backpack/internal/update"
 )
-
-// presets 服务商预设 → WebDAV 地址。选中即填充，仍可手工修改。
-// InfiniCLOUD（原 TeraCloud）的地址含每个账号自己的子域名，无法统一写死，
-// 预填一份模板，用户把 <你的ID> 换成 My Page 里显示的连接 ID 即可。
-var presets = map[string]string{
-	"坚果云":         "https://dav.jianguoyun.com/dav/",
-	"Koofr":       "https://app.koofr.net/dav/Koofr",
-	"InfiniCLOUD": "https://<你的ID>.teracloud.jp/dav/",
-	"pCloud（美国）":  "https://webdav.pcloud.com",
-	"pCloud（欧洲）":  "https://ewebdav.pcloud.com",
-}
-
-// providers 服务商下拉的选项。
-var providers = []string{"自定义", "坚果云", "Koofr", "InfiniCLOUD", "pCloud（美国）", "pCloud（欧洲）"}
-
-// autoHourOptions、keepOptions 是下拉文案，取值集合统一在 internal/config 维护。
-var (
-	autoHourOptions = config.AutoBackupHourOptions()
-	keepOptions     = config.KeepOptions()
-)
-
-// appVersion 是当前版本号；发布构建可用 -X main.appVersion=0.3.3 覆盖。
-var appVersion = "0.3.3"
 
 const (
 	developerName = "abluns"
@@ -78,6 +54,26 @@ const (
 	autoBackupCheckInterval = time.Minute
 )
 
+// presets 服务商预设 → WebDAV 地址。选中即填充，仍可手工修改。
+// InfiniCLOUD（原 TeraCloud）的地址含每个账号自己的子域名，无法统一写死，
+// 预填一份模板，用户把 <你的ID> 换成 My Page 里显示的连接 ID 即可。
+var presets = map[string]string{
+	"坚果云":         "https://dav.jianguoyun.com/dav/",
+	"Koofr":       "https://app.koofr.net/dav/Koofr",
+	"InfiniCLOUD": "https://<你的ID>.teracloud.jp/dav/",
+	"pCloud（美国）":  "https://webdav.pcloud.com",
+	"pCloud（欧洲）":  "https://ewebdav.pcloud.com",
+}
+
+// providers 服务商下拉的选项。
+var providers = []string{"自定义", "坚果云", "Koofr", "InfiniCLOUD", "pCloud（美国）", "pCloud（欧洲）"}
+
+// autoHourOptions、keepOptions 是下拉文案，取值集合统一在 internal/config 维护。
+var (
+	autoHourOptions = config.AutoBackupHourOptions()
+	keepOptions     = config.KeepOptions()
+)
+
 // sidebarIcon 解析侧边栏图标。图标用 Lucide 的线性样式，描边取 currentColor，
 // 颜色随侧边栏项的文本色变化（选中时为强调色上的文字色）。
 func sidebarIcon(svg string) *ui.SVG { return ui.MustParseSVG([]byte(svg)) }
@@ -90,6 +86,14 @@ var (
 	iconRemote   = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`)
 	iconAbout    = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`)
 	iconClose    = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`)
+)
+
+// 备份与恢复页用的图标，同样取自 Lucide（ISC 许可），24×24 描边样式。
+var (
+	iconClock  = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>`)
+	iconCloud  = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`)
+	iconLaptop = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 20h20"/></svg>`)
+	iconShield = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3z"/><path d="m9 12 2 2 4-4"/></svg>`)
 )
 
 func knownProvider(p string) bool {
@@ -201,7 +205,7 @@ type app struct {
 
 func main() {
 	// 更新辅助进程：等待主程序退出，覆盖 exe 并重启。必须在界面初始化前处理。
-	if len(os.Args) > 1 && os.Args[1] == update.ApplyFlag {
+	if len(os.Args) > 1 && os.Args[1] == config.ApplyFlag {
 		os.Exit(update.RunApplyHelper(os.Args[1:]))
 	}
 
@@ -664,26 +668,80 @@ func (a *app) overviewPage(c *ui.Context) {
 
 	configured := a.remoteConfigured()
 	title, desc := a.overviewStatus(configured)
+
+	// 状态横幅：图标与文案同源，状态色贯穿图标、底纹与徽标；操作按钮单独一行。
+	statusIcon, statusColor := a.overviewStatusStyle(c, configured)
 	card(c, func() {
-		ui.Row(c).Fill().Gap(16).Children(func() {
-			ui.Column(c).Grow(1).Gap(6).Children(func() {
-				ui.Text(c, title).FontSize(18).Bold()
+		ui.Row(c).Fill().AlignItems(ui.Center).Gap(14).Children(func() {
+			ui.Box(c).Size(48, 48).Radius(t.Radius + 2).Background(statusColor.Alpha(0.12)).
+				Center().Children(func() {
+				ui.Icon(c, statusIcon).FontSize(24).TextColor(statusColor)
+			})
+			ui.Column(c).Grow(1).Gap(4).MinWidth(0).Children(func() {
+				ui.Text(c, title).FontSize(17).Bold()
 				ui.Text(c, desc).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
-				ui.Row(c).Gap(8).Padding(8, 0, 0, 0).Children(func() {
-					if !configured {
-						ui.PrimaryButton(c, "配置 WebDAV").OnClick(func() { a.router.Push("/remote") })
-						return
-					}
-					ui.PrimaryButton(c, "立即备份").Disabled(a.busy).OnClick(a.runBackup)
-					ui.Button(c, "查看快照").OnClick(func() { a.router.Push("/backup") })
-				})
 			})
 			a.webdavPill(c, configured)
 		})
+		ui.Divider(c)
+		ui.Row(c).Gap(8).Children(func() {
+			if !configured {
+				ui.PrimaryButton(c, "配置 WebDAV").OnClick(func() { a.router.Push("/remote") })
+				return
+			}
+			ui.PrimaryButton(c, "立即备份").Disabled(a.busy).OnClick(a.runBackup)
+			ui.Button(c, "查看快照").OnClick(func() { a.router.Push("/backup") })
+		})
 	})
 
+	a.overviewStatsCard(c)
 	a.dataLocationCard(c)
 	a.contentSummaryCard(c)
+}
+
+// overviewStatsCard 在首页用三格概括备份态势：已选内容、本地与云端快照数，
+// 复用「备份与恢复」页的 statCell，保持两处视觉一致。
+func (a *app) overviewStatsCard(c *ui.Context) {
+	t := c.Theme()
+	total, on := 0, 0
+	for _, s := range a.sources {
+		if !s.Found {
+			continue
+		}
+		for _, p := range s.Parts {
+			if !p.Found {
+				continue
+			}
+			total++
+			if a.selection[p.ID] {
+				on++
+			}
+		}
+	}
+	cloud := "—"
+	if a.remoteConfigured() {
+		cloud = fmt.Sprintf("%d 份", len(a.remoteRows()))
+	}
+	card(c, func() {
+		ui.Grid(c).Columns(3).Gap(0).Children(func() {
+			a.statCell(c, iconSources, "已备份内容", fmt.Sprintf("%d / %d 项", on, total), t.Accent)
+			a.statCell(c, iconLaptop, "本地快照", fmt.Sprintf("%d 份", len(a.localSnapshots)), t.Accent)
+			a.statCell(c, iconCloud, "云端快照", cloud, t.Warning)
+		})
+	})
+}
+
+// overviewStatusStyle 返回状态横幅的图标与颜色：未配置用告警色，
+// 无备份或已逾期用警告色，正常用成功色。
+func (a *app) overviewStatusStyle(c *ui.Context, configured bool) (*ui.SVG, ui.Color) {
+	t := c.Theme()
+	if !configured {
+		return iconCloud, t.Danger
+	}
+	if strings.TrimSpace(a.cfg.LastBackup) == "" || a.backupOverdue() {
+		return iconClock, t.Warning
+	}
+	return iconShield, t.Success
 }
 
 // remoteConfigured 判断 WebDAV 信息是否完整。表单里刚输入但未保存的密码也算。
@@ -853,15 +911,56 @@ func sourceChip(c *ui.Context, name string) {
 
 // backupPage 是「备份与恢复」页：生成新快照、恢复历史版本与自动备份策略。
 func (a *app) backupPage(c *ui.Context) {
-	t := c.Theme()
 	a.pageHeader(c, "备份与恢复", "生成新快照、恢复历史版本，或开启按间隔自动备份")
 
+	a.backupStatsCard(c)
 	a.snapshotsCard(c)
+	a.autoBackupCard(c)
+}
 
+// backupStatsCard 在页面顶部用四个数据格概括备份状态：最近备份、最近恢复、
+// 本地与云端快照数。图标与数值同色，次要标签用弱化色。
+func (a *app) backupStatsCard(c *ui.Context) {
+	t := c.Theme()
+	configured := a.remoteConfigured()
+	card(c, func() {
+		ui.Grid(c).Columns(2).Gap(0).Children(func() {
+			a.statCell(c, iconClock, "最近备份", backupAgoLabel(a.cfg.LastBackup), t.Accent)
+			a.statCell(c, iconShield, "最近恢复", restoreAgoLabel(a.cfg.LastRestore), t.Success)
+			remoteCount := "—"
+			if configured {
+				remoteCount = fmt.Sprintf("%d 份", len(a.remoteRows()))
+			}
+			a.statCell(c, iconLaptop, "本地快照", fmt.Sprintf("%d 份", len(a.localSnapshots)), t.Accent)
+			a.statCell(c, iconCloud, "云端快照", remoteCount, t.Warning)
+		})
+	})
+}
+
+// statCell 是统计卡里的一个数据格：左侧色块托底图标，右侧标签与数值。
+func (a *app) statCell(c *ui.Context, icon *ui.SVG, label, value string, color ui.Color) {
+	t := c.Theme()
+	ui.Row(c).Gap(12).AlignItems(ui.Center).Padding(8, 12).Children(func() {
+		ui.Box(c).Size(36, 36).Radius(t.Radius).Background(color.Alpha(0.1)).
+			Center().Children(func() {
+			ui.Icon(c, icon).FontSize(18).TextColor(color)
+		})
+		ui.Column(c).Gap(2).MinWidth(0).Children(func() {
+			ui.Text(c, label).FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, value).FontSize(14).Bold().SingleLine()
+		})
+	})
+}
+
+// autoBackupCard 是自动备份设置：开关键与间隔放在同一表单里，关闭时禁用间隔选择。
+func (a *app) autoBackupCard(c *ui.Context) {
 	card(c, func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			accentBar(c)
 			ui.Text(c, "自动备份").Bold()
+			if a.cfg.AutoBackup {
+				statusBadge(c, "已开启", c.Theme().Success)
+			}
 		})
 		ui.Form(c, func() {
 			ui.Field(c, "启用", func() {
@@ -879,7 +978,6 @@ func (a *app) backupPage(c *ui.Context) {
 				}
 			})
 		})
-		ui.Text(c, "上次恢复："+restoreAgoLabel(a.cfg.LastRestore)).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
 	})
 }
 
@@ -889,17 +987,18 @@ func (a *app) snapshotsCard(c *ui.Context) {
 	t := c.Theme()
 	rows := a.mergedSnapshotRows()
 	card(c, func() {
-		ui.Row(c).Fill().AlignItems(ui.Center).Gap(12).Children(func() {
+		ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(8).Children(func() {
 				accentBar(c)
 				ui.Text(c, "快照").Bold()
 				if len(rows) > 0 {
-					ui.Text(c, fmt.Sprintf("共 %d 个", len(rows))).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+					statusBadge(c, fmt.Sprintf("%d", len(rows)), t.Accent)
 				}
 			})
-			ui.Button(c, "刷新列表").Disabled(a.remoteLoading || a.remoteTargetChanged()).OnClick(a.refreshSnapshots)
+			ui.Button(c, "刷新").Disabled(a.remoteLoading || a.remoteTargetChanged()).OnClick(a.refreshSnapshots)
 			ui.PrimaryButton(c, "立即备份").Disabled(a.busy).OnClick(a.runBackup)
 		})
+		ui.Divider(c)
 
 		switch {
 		case a.remoteTargetChanged():
@@ -965,7 +1064,7 @@ func (a *app) aboutPage(c *ui.Context) {
 				ui.Column(c).Gap(2).Children(func() {
 					// 版本号、更新状态与按钮排在同一行，状态文字占满剩余宽度并右对齐按钮。
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-						ui.Text(c, appVersion)
+						ui.Text(c, config.AppVersion)
 						color := t.TextMuted
 						if a.updateAvailable {
 							color = t.Accent
@@ -1044,7 +1143,7 @@ func (a *app) updateStatusText() string {
 		return "仓库还没有发布版本。"
 	case a.latestRelease != nil && a.updateAvailable:
 		latest, _ := update.ParseVersion(a.latestRelease.TagName)
-		current, _ := update.ParseVersion(appVersion)
+		current, _ := update.ParseVersion(config.AppVersion)
 		if latest.Compare(current) == 0 {
 			return fmt.Sprintf("发现 %s 的新构建，发布于 %s。",
 				displayVersion(a.latestRelease.TagName), a.latestRelease.CreatedAt.Local().Format("2006/1/2"))
@@ -1140,20 +1239,30 @@ func (a *app) persistAuto() {
 // 不用内部滚动容器：整页只有页面级滚动，嵌套 Scroll 会让高度计算失真。
 func (a *app) snapshotRowView(c *ui.Context, r snapshotRow) {
 	t := c.Theme()
-	ui.Row(c).Key(r.name).Fill().Gap(10).AlignItems(ui.Center).Padding(6, 0).Children(func() {
-		ui.Column(c).Grow(1).Gap(1).Children(func() {
-			ui.Text(c, snapshotTitle(r.name)).SingleLine()
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				color := t.TextMuted
-				if r.hasRemote {
-					color = t.Accent
-				}
-				statusBadge(c, r.location(), color)
-				if m := strings.Join(strings.Fields(r.meta), " · "); m != "" {
-					ui.Text(c, m).FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
-				}
-			})
+	ui.Row(c).Key(r.name).Fill().Gap(10).AlignItems(ui.Center).Padding(8, 4).Children(func() {
+		// 左侧图标按快照所在位置取色：两端都有用强调色，单侧用弱化色。
+		color, icon := t.TextMuted, iconLaptop
+		switch {
+		case r.hasLocal && r.hasRemote:
+			color, icon = t.Accent, iconShield
+		case r.hasRemote:
+			color, icon = t.Warning, iconCloud
+		}
+		ui.Box(c).Size(32, 32).Radius(t.Radius).Background(color.Alpha(0.1)).
+			Center().Children(func() {
+			ui.Icon(c, icon).FontSize(16).TextColor(color)
 		})
+
+		ui.Column(c).Grow(1).Gap(2).MinWidth(0).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, snapshotTitle(r.name)).SingleLine()
+				statusBadge(c, r.location(), color)
+			})
+			if m := strings.Join(strings.Fields(r.meta), " · "); m != "" {
+				ui.Text(c, m).FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
+			}
+		})
+
 		if ui.Button(c, "恢复").Disabled(a.busy).Clicked() {
 			a.beginRestore(r.name, !r.hasLocal)
 		}
@@ -1166,10 +1275,10 @@ func (a *app) snapshotRowView(c *ui.Context, r snapshotRow) {
 
 // snapshotTitle 把快照文件名里的时间戳转成可读时间；解析失败时退回原文件名。
 func snapshotTitle(name string) string {
-	base := strings.TrimPrefix(name, backup.SnapshotPrefix)
+	base := strings.TrimPrefix(name, config.SnapshotPrefix)
 	base = strings.TrimSuffix(base, ".enc")
 	base = strings.TrimSuffix(base, ".zip")
-	if t, err := time.ParseInLocation(backup.StampLayout, base, time.Local); err == nil {
+	if t, err := time.ParseInLocation(config.StampLayout, base, time.Local); err == nil {
 		return t.Format("2006/1/2 15:04:05")
 	}
 	return name
@@ -1865,7 +1974,7 @@ func (a *app) switchUpdateSource() {
 }
 
 // checkUpdate 查询当前更新源的最新发行版。manual 为 true 时把失败结果也弹框告知。
-// 手动点击受 updateCheckCooldown 冷却闸约束，冷却期内只提示、不发请求。
+// 手动点击受冷却闸约束，冷却期内只提示、不发请求。
 // 网络请求在后台 goroutine，结果经 win.Update 回主线程。
 func (a *app) checkUpdate(manual bool) {
 	if a.updateChecking || a.win == nil {
@@ -1910,7 +2019,7 @@ func (a *app) checkUpdate(manual bool) {
 					installedAt = t
 				}
 				a.latestRelease = rel
-				a.updateAvailable = update.IsNewer(rel, appVersion, a.cfg.InstalledRelease, installedAt)
+				a.updateAvailable = update.IsNewer(rel, config.AppVersion, a.cfg.InstalledRelease, installedAt)
 			}
 			a.win.Invalidate()
 		})
@@ -1959,12 +2068,14 @@ func (a *app) beginUpdateDownload() {
 	a.updateDlgOpen = true
 	a.updatePhase = "download"
 	a.updateProg, a.updateTotal = 0, 0
+	// 只有 GitHub 的 release 附件才生成多个候选；GitCode 保持单地址直连。
+	mirrors := update.DownloadURLs(exeAsset.URL, a.latestSource)
 	win := a.win
 	go func() {
 		// 优先使用发行版附件的 digest；旧发行版没有 digest 时再取 .sha256 文件。
 		want, err := rel.Checksum(ctx, exeAsset)
 		if err == nil {
-			err = update.Download(ctx, exeAsset.URL, dest, func(done, total int64) {
+			err = update.DownloadWithMirrors(ctx, mirrors, dest, func(done, total int64) {
 				win.Update(func() {
 					a.updateProg, a.updateTotal = done, total
 					a.win.Invalidate()
@@ -2446,7 +2557,7 @@ func (a *app) loadSources() {
 }
 
 // allSelectedFromCfg 结合配置的显式取消项，构建全部 part 的选中表。
-// 与 backup.Selected 语义一致：缺 key 视为纳入，只有显式 false 才排除；
+// 与 backup 包的子项选择语义一致：缺 key 视为纳入，只有显式 false 才排除；
 // 否则升级后新增的来源会在旧配置上默认变成未勾选。
 func allSelectedFromCfg(cfg *config.Config, infos []appservice.SourceSelectionInfo) map[string]bool {
 	m := make(map[string]bool)

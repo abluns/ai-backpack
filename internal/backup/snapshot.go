@@ -16,15 +16,6 @@ import (
 	"github.com/abluns/ai-backpack/internal/crypto"
 )
 
-// 快照命名集中在这里：前缀与时间戳格式决定文件名，本地清理、云端列表、
-// 恢复列表都靠前缀识别自己的快照，改一处即可全链路生效。
-const (
-	// SnapshotPrefix 是快照文件名前缀，与数据目录名（config.AppName）同源。
-	SnapshotPrefix = config.AppName + "-"
-	// StampLayout 是生成文件名/目录名用的紧凑时间戳格式，字典序即时间序。
-	StampLayout = "20060102-150405"
-)
-
 // Snapshot 是打包结果。
 type Snapshot struct {
 	Data     []byte
@@ -174,7 +165,7 @@ func BuildSelected(home, key string, selection map[string]bool, extras []ExtraFi
 
 	return &Snapshot{
 		Data:        data,
-		Filename:    fmt.Sprintf("%s%s%s", SnapshotPrefix, time.Now().Format(StampLayout), ext),
+		Filename:    fmt.Sprintf("%s%s%s", config.SnapshotPrefix, time.Now().Format(config.StampLayout), ext),
 		Files:       len(files) + len(extras),
 		Size:        total,
 		Fingerprint: Fingerprint(manifest.Entries, manifest.Links),

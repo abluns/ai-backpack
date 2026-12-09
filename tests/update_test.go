@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -224,5 +225,159 @@ func TestWindowsAssetMissing(t *testing.T) {
 	}
 	if _, err := rel.ChecksumAsset("ai-backpack.exe"); !errors.Is(err, update.ErrNoChecksum) {
 		t.Fatalf("err = %v, 期望 ErrNoChecksum", err)
+	}
+}
+
+func TestDownloadURLsOnlyGitHubRelease(t *testing.T) {
+	release := "https://github.com/abluns/ai-backpack/releases/download/v0.3.3/ai-backpack.exe"
+	got := update.DownloadURLs(release, update.SourceGitHub)
+	want := []string{
+		release,
+		"https://ghfast.top/" + release,
+		"https://gh-proxy.com/" + release,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("候选数 = %d，期望 %d：%v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("候选[%d] = %q，期望 %q", i, got[i], want[i])
+		}
+	}
+
+	// GitCode 与非 release 地址必须保持单条，不能拼镜像前缀。
+	for _, c := range []struct {
+		url    string
+		source update.Source
+	}{
+		{"https://gitcode.com/abluns/ai-backpack/releases/download/v0.3.3/ai-backpack.exe", update.SourceGitCode},
+		{"https://github.com/abluns/ai-backpack/archive/refs/heads/main.zip", update.SourceGitHub},
+	} {
+		got := update.DownloadURLs(c.url, c.source)
+		if len(got) != 1 || got[0] != c.url {
+			t.Fatalf("DownloadURLs(%q, %s) = %v，期望单条原地址", c.url, c.source, got)
+		}
+	}
+}
+
+func TestDownloadWithMirrorsSingleURLUnchanged(t *testing.T) {
+	payload := []byte("direct download")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	dest := filepath.Join(t.TempDir(), "app.exe")
+	var resets int
+	err := update.DownloadWithMirrors(context.Background(), []string{srv.URL + "/app.exe"}, dest,
+		func(done, total int64) {
+			if done == 0 && total == -1 {
+				resets++
+			}
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resets != 0 {
+		t.Fatalf("单地址不应重置进度，实际 %d 次", resets)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil || string(got) != string(payload) {
+		t.Fatalf("内容 = %q, err %v，期望 %q", got, err, payload)
+	}
+}
+
+func TestDownloadWithMirrorsFallbackOnError(t *testing.T) {
+	payload := []byte("mirror payload")
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer bad.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(payload)
+	}))
+	defer good.Close()
+
+	dest := filepath.Join(t.TempDir(), "app.exe")
+	var resets int
+	err := update.DownloadWithMirrors(context.Background(), []string{bad.URL, good.URL}, dest,
+		func(done, total int64) {
+			if done == 0 && total == -1 {
+				resets++
+			}
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resets != 1 {
+		t.Fatalf("切换时应重置一次进度，实际 %d 次", resets)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil || string(got) != string(payload) {
+		t.Fatalf("内容 = %q, err %v，期望来自第二条线路的 %q", got, err, payload)
+	}
+}
+
+func TestDownloadWithMirrorsFallbackOnSlow(t *testing.T) {
+	payload := []byte("fast mirror")
+	// 只发 1KB 后挂住，直到客户端取消；探测窗口结束会切断这条线路。
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1048576")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(make([]byte, 1024))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer slow.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(payload)
+	}))
+	defer good.Close()
+
+	dest := filepath.Join(t.TempDir(), "app.exe")
+	if err := update.DownloadWithMirrors(context.Background(), []string{slow.URL, good.URL}, dest, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil || string(got) != string(payload) {
+		t.Fatalf("内容 = %q, err %v，期望来自第二条线路的 %q", got, err, payload)
+	}
+}
+
+func TestDownloadWithMirrorsAllFail(t *testing.T) {
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer bad.Close()
+
+	dest := filepath.Join(t.TempDir(), "app.exe")
+	err := update.DownloadWithMirrors(context.Background(), []string{bad.URL, bad.URL}, dest, nil)
+	if err == nil {
+		t.Fatal("全部线路失败时应返回错误")
+	}
+	if !strings.Contains(err.Error(), "已尝试 2 条") {
+		t.Fatalf("错误信息 = %q，期望包含尝试条数", err)
+	}
+}
+
+func TestDownloadWithMirrorsCancel(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	dest := filepath.Join(t.TempDir(), "app.exe")
+	err := update.DownloadWithMirrors(ctx, []string{srv.URL + "/a", srv.URL + "/b"}, dest, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v，期望 context.Canceled", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("已取消仍发起 %d 次请求", calls.Load())
 	}
 }

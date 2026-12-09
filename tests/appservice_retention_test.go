@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/abluns/ai-backpack/internal/appservice"
-	"github.com/abluns/ai-backpack/internal/backup"
 	"github.com/abluns/ai-backpack/internal/config"
 )
 
@@ -18,8 +17,8 @@ func TestShouldSkipBackup(t *testing.T) {
 		fp   string
 		want bool
 	}{
-		{"完全一致", config.Config{LastFingerprint: "abc", LastBackupName: backup.SnapshotPrefix + "1.zip"}, "abc", true},
-		{"内容变了", config.Config{LastFingerprint: "abc", LastBackupName: backup.SnapshotPrefix + "1.zip"}, "def", false},
+		{"完全一致", config.Config{LastFingerprint: "abc", LastBackupName: config.SnapshotPrefix + "1.zip"}, "abc", true},
+		{"内容变了", config.Config{LastFingerprint: "abc", LastBackupName: config.SnapshotPrefix + "1.zip"}, "def", false},
 		{"没有快照名", config.Config{LastFingerprint: "abc"}, "abc", false},
 		{"从未备份", config.Config{}, "abc", false},
 		{"指纹为空", config.Config{LastFingerprint: "", LastBackupName: "x.zip"}, "", false},
@@ -44,10 +43,10 @@ func TestPruneLocalSnapshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := []string{
-		backup.SnapshotPrefix + "20260101-010101.zip",
-		backup.SnapshotPrefix + "20260102-010101.zip",
-		backup.SnapshotPrefix + "20260103-010101.zip",
-		backup.SnapshotPrefix + "20260104-010101.zip",
+		config.SnapshotPrefix + "20260101-010101.zip",
+		config.SnapshotPrefix + "20260102-010101.zip",
+		config.SnapshotPrefix + "20260103-010101.zip",
+		config.SnapshotPrefix + "20260104-010101.zip",
 	}
 	for _, n := range names {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o600); err != nil {
@@ -71,8 +70,8 @@ func TestPruneLocalSnapshots(t *testing.T) {
 
 	// 0 或负数视为非法份数，直接不清理（按默认值在读取配置时已归一）。
 	for _, extra := range []string{
-		backup.SnapshotPrefix + "20260105-010101.zip",
-		backup.SnapshotPrefix + "20260106-010101.zip",
+		config.SnapshotPrefix + "20260105-010101.zip",
+		config.SnapshotPrefix + "20260106-010101.zip",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, extra), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)

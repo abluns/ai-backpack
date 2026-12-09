@@ -17,9 +17,6 @@ import (
 	"github.com/abluns/ai-backpack/internal/config"
 )
 
-// ApplyFlag 是更新辅助进程的命令行开关。
-const ApplyFlag = "--apply-update"
-
 var (
 	kernel32      = syscall.NewLazyDLL("kernel32.dll")
 	user32        = syscall.NewLazyDLL("user32.dll")
@@ -41,7 +38,7 @@ func LaunchApply(newExe, target, tag, releasedAt string) error {
 	if err := copyFile(self, helper); err != nil {
 		return fmt.Errorf("准备更新程序失败：%w", err)
 	}
-	cmd := exec.Command(helper, ApplyFlag, newExe, target, strconv.Itoa(os.Getpid()), tag, releasedAt)
+	cmd := exec.Command(helper, config.ApplyFlag, newExe, target, strconv.Itoa(os.Getpid()), tag, releasedAt)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("启动更新程序失败：%w", err)
@@ -50,7 +47,7 @@ func LaunchApply(newExe, target, tag, releasedAt string) error {
 	return nil
 }
 
-// RunApplyHelper 处理 ApplyFlag 启动的辅助进程。args 不含程序名。
+// RunApplyHelper 处理更新辅助进程。args 不含程序名。
 func RunApplyHelper(args []string) int {
 	if len(args) != 6 {
 		return 2

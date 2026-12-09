@@ -107,9 +107,6 @@ func isStateFile(name string) bool {
 	return false
 }
 
-// partAgentsSkills 是技能实体子项 ID，collect 与 sources 共用同一个值。
-const partAgentsSkills = "agents.skills"
-
 // skipSkillAsset 报告技能目录里的素材文件是否该跳过：未勾选「技能素材」时不收。
 func skipSkillAsset(skipAssets bool, part, name string) bool {
 	return skipAssets && part == partAgentsSkills && assetExts[strings.ToLower(filepath.Ext(name))]
@@ -126,6 +123,12 @@ func isSpecialEntry(d fs.DirEntry) bool {
 func isSpecialMode(m fs.FileMode) bool {
 	return m&fs.ModeType != 0 && !m.IsDir()
 }
+
+// 子项 ID：collect 与 sources 共用同一组值。
+const (
+	partAgentsSkills = "agents.skills"
+	partSSH          = "ssh.config"
+)
 
 // rules 是显式白名单。src 相对用户主目录，dst 是快照内路径，part 是所属备份子项。
 var rules = []sourceRule{
@@ -368,6 +371,9 @@ var rules = []sourceRule{
 	{src: ".dsh/AGENTS.md", dst: "dsh/AGENTS.md", part: "dsh.config"},
 	{src: ".dsh/skills", dst: "dsh/skills", part: "dsh.config"},
 	{src: ".dsh/profiles", dst: "dsh/profiles", part: "dsh.config"},
+
+	// SSH：整目录递归，私钥、公钥、config 与 known_hosts 一并纳入。
+	{src: ".ssh", dst: "ssh", part: partSSH},
 }
 
 // CollectedFile 是一个待备份文件：来源绝对路径与快照内相对路径。
@@ -402,7 +408,7 @@ func CollectSelected(home string, selection map[string]bool) (*CollectResult, er
 		home:      home,
 		selection: selection,
 		// 技能内的字体/图片体积最大，未勾选「技能资源」时跳过。
-		skipAssets: !selected(selection, "agents.assets"),
+		skipAssets: !Selected(selection, "agents.assets"),
 		seen:       make(map[string]bool),
 		seenLinks:  make(map[string]bool),
 	}
@@ -482,7 +488,7 @@ func excludedPath(rel string) bool {
 // fromRules 按白名单逐条收集。
 func (c *collector) fromRules() error {
 	for _, rule := range rules {
-		if !selected(c.selection, rule.part) {
+		if !Selected(c.selection, rule.part) {
 			continue
 		}
 		if excludedPath(rule.src) {
@@ -577,7 +583,7 @@ func (c *collector) linkTarget(path string) (string, bool) {
 
 // personalDirs 把 .workbuddy/user-*-personal 目录下的文件纳入快照（workbuddy.memory 子项）。
 func (c *collector) personalDirs() error {
-	if !selected(c.selection, "workbuddy.memory") {
+	if !Selected(c.selection, "workbuddy.memory") {
 		return nil
 	}
 	matches, err := filepath.Glob(filepath.Join(c.home, ".workbuddy", "user-*-personal"))
@@ -643,7 +649,7 @@ var memoryFallbackDirs = []struct {
 // 每个父目录归属一个 part，随选择过滤。
 func (c *collector) memoryFallback() error {
 	for _, pd := range memoryFallbackDirs {
-		if !selected(c.selection, pd.part) {
+		if !Selected(c.selection, pd.part) {
 			continue
 		}
 		root := filepath.Join(c.home, filepath.FromSlash(pd.path))

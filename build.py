@@ -2,7 +2,7 @@
 """ai-backpack 一键构建。
 
 用法：
-    python build.py                # 版本号取自 main.go 的 appVersion
+    python build.py                # 版本号取自 internal/config/consts.go 的 AppVersion
     python build.py 0.3.0          # 指定版本号（写入 exe 与校验文件）
     python build.py --fix          # 先自动 gofmt/goimports 再构建
     python build.py --skip-tests   # 跳过单元测试，赶时间时用
@@ -34,35 +34,33 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 BIN_DIR = ROOT / "bin"
 
-APP_NAME_FALLBACK = "ai-backpack"
-DISPLAY_NAME_FALLBACK = "AI 背包"
-
 # 版本号只接受 主.次.修订（可带 -后缀，如 0.3.0-rc1），与发行 tag v<版本> 对齐。
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
-MAIN_GO_VERSION_RE = re.compile(r'var\s+appVersion\s*=\s*"([^"]*)"')
+CONSTS_GO_VERSION_RE = re.compile(r'var\s+AppVersion\s*=\s*"([^"]*)"')
 
-# 产品名的唯一源头在 internal/config/config.go，运行时读取，读不到退回内置值。
-CONFIG_GO_NAME_RE = re.compile(r'const\s+AppName\s*=\s*"([^"]*)"')
-CONFIG_GO_DISPLAY_RE = re.compile(r'const\s+DisplayName\s*=\s*"([^"]*)"')
+# 产品名与版本号的唯一源头在 internal/config/consts.go，读取失败直接报错。
+CONFIG_GO_NAME_RE = re.compile(r'^\s*AppName\s*=\s*"([^"]*)"', re.MULTILINE)
+CONFIG_GO_DISPLAY_RE = re.compile(r'^\s*DisplayName\s*=\s*"([^"]*)"', re.MULTILINE)
+# Go 模块路径从 go.mod 读取，保证 -ldflags -X 的注入路径与实际模块一致。
+GO_MOD_MODULE_RE = re.compile(r'^module\s+(\S+)', re.MULTILINE)
 
 
-def read_go_const(rel_path, pattern, fallback):
-    """从 Go 源码读取字符串常量，读不到时退回内置值。"""
+def read_go_const(rel_path, pattern, name):
+    """从 Go 源码读取字符串常量；读不到或匹配失败直接报错，防止静默用错值。"""
     try:
         text = (ROOT / rel_path).read_text(encoding="utf-8")
-    except OSError:
-        return fallback
+    except OSError as e:
+        raise RuntimeError(f"读取 {rel_path} 失败：{e}") from e
     match = pattern.search(text)
-    return match.group(1) if match else fallback
+    if not match:
+        raise RuntimeError(f"无法从 {rel_path} 匹配 {name}，请检查正则或该行格式")
+    return match.group(1)
 
 
-APP_NAME = read_go_const("internal/config/config.go", CONFIG_GO_NAME_RE, APP_NAME_FALLBACK)
-DISPLAY_NAME = read_go_const("internal/config/config.go", CONFIG_GO_DISPLAY_RE, DISPLAY_NAME_FALLBACK)
+APP_NAME = read_go_const("internal/config/consts.go", CONFIG_GO_NAME_RE, "AppName")
+DISPLAY_NAME = read_go_const("internal/config/consts.go", CONFIG_GO_DISPLAY_RE, "DisplayName")
 BINARY = APP_NAME + (".exe" if platform.system() == "Windows" else "")
-GO_MODULE = "github.com/abluns/ai-backpack"
-
-# 从 main.go 读取默认版本，避免版本号散落在两个地方。
-DEFAULT_VERSION = "0.3.3"
+GO_MODULE = read_go_const("go.mod", GO_MOD_MODULE_RE, "module")
 
 STEP_TOTAL = 6
 
@@ -139,12 +137,17 @@ def parse_args(argv):
 
 
 def read_default_version():
-    """从 main.go 的 appVersion 取得默认版本，读不到时退回内置值。"""
-    return read_go_const("main.go", MAIN_GO_VERSION_RE, DEFAULT_VERSION)
+    """从 consts.go 的 AppVersion 取得默认版本，读取失败直接报错（见 read_go_const）。"""
+    return read_go_const("internal/config/consts.go", CONSTS_GO_VERSION_RE, "AppVersion")
 
 
 def go_sources():
-    files = sorted(ROOT.glob("*.go")) + sorted(ROOT.glob("internal/**/*.go"))
+    # tests/ 是独立包目录，格式检查的覆盖必须与 go test ./... 一致，否则漏网。
+    files = (
+        sorted(ROOT.glob("*.go"))
+        + sorted(ROOT.glob("internal/**/*.go"))
+        + sorted(ROOT.glob("tests/*.go"))
+    )
     return files
 
 
@@ -197,7 +200,11 @@ def check_format(go, sources, fix):
                 fail("goimports 整理 import 失败")
         else:
             info("  未装 goimports，跳过 import 分组整理")
-    result = run(["gofmt", "-l", *sources], capture=True)
+    # go 不在 PATH 而是按安装目录找到时，gofmt 同样不在 PATH，退回到 go 同目录找。
+    gofmt = shutil.which("gofmt") or str(
+        Path(go).resolve().with_name("gofmt.exe" if platform.system() == "Windows" else "gofmt")
+    )
+    result = run([gofmt, "-l", *sources], capture=True)
     if result.returncode != 0:
         fail("gofmt 检查失败")
     unformatted = [line for line in (result.stdout or "").splitlines() if line.strip()]
@@ -322,7 +329,7 @@ def build(go, version):
     for key in ("GOOS", "GOARCH", "CGO_ENABLED"):
         env.pop(key, None)
 
-    ldflags = f"-s -w -X main.appVersion={version}"
+    ldflags = f"-s -w -X {GO_MODULE}/internal/config.AppVersion={version}"
     if platform.system() == "Windows":
         ldflags = "-H windowsgui " + ldflags
     info(f"  go build -trimpath -ldflags=\"{ldflags}\"")
@@ -341,7 +348,7 @@ def build(go, version):
     info("  构建成功")
     info(f"    程序    : {target}")
     info(f"    校验    : {checksum}")
-    info(f"    版本    : {version}（main.appVersion）")
+    info(f"    版本    : {version}（config.AppVersion）")
     info(f"    体积    : {size_mb:.2f} MB")
     info(f"    SHA256  : {digest}")
     info()

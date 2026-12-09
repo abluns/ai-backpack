@@ -54,15 +54,6 @@ type Config struct {
 	UpdateSource string `json:"updateSource,omitempty"`
 }
 
-// AppName 是工具名，同时用作数据目录名与云端快照目录的默认值。
-const AppName = "ai-backpack"
-
-// DisplayName 是界面显示用的产品名。
-const DisplayName = "AI 背包"
-
-// TimeLayout 是配置里记录备份/恢复时间的格式，界面解析与写回都用它。
-const TimeLayout = "2006-01-02 15:04:05"
-
 // HomeDir 返回当前用户的主目录。
 func HomeDir() (string, error) {
 	return os.UserHomeDir()

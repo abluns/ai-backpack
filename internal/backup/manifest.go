@@ -165,6 +165,7 @@ var snapBases = map[string]string{
 	"opencode":        ".config/opencode",
 	"pi":              ".pi/agent",
 	"qoder":           ".qoder-cn", // Qoder CLI CN 与项目级 .qoder 区分
+	"ssh":             ".ssh",
 	"vscode":          "AppData/Roaming/Code/User",
 	"vscode-insiders": "AppData/Roaming/Code - Insiders/User",
 	"workbuddy":       ".workbuddy",

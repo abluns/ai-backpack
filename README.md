@@ -8,6 +8,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 ## 功能
 
+- **概览首页**：状态横幅按配置与备份情况切换图标和配色，一键进入配置或备份；下方三格统计已选内容、本地与云端快照数，并列出配置与快照的落盘位置。
 - **备份内容可选**：「来源 → 子项」两级勾选，默认全选，支持三态全选与逐项展开，选择会持久化；技能内的字体与图片可单独跳过。
 - **WebDAV 上传**：内置坚果云、Koofr、InfiniCLOUD、pCloud（美国 / 欧洲）预设，也可自填地址接入自建 NAS / 其他 WebDAV；IP 或域名、带不带端口、http 与 https 均可，自签名证书可忽略校验。
 - **本地副本**：每份快照上传成功后再存一份到本机，云端不可达时仍能恢复。
@@ -15,8 +16,8 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 - **可选加密**：填写加密密钥后，快照以 AES-256-GCM 整体加密（PBKDF2-SHA256 派生），文件名带 `.enc`。
 - **自动备份**：软件运行期间按 1 / 3 / 6 / 12 / 24 / 72 小时间隔执行，任务冲突时自动跳过。
 - **保留份数**：本地与云端共用同一个份数（1 / 3 / 5 / 10 份，默认 3），备份成功后两侧各清理更旧的快照；不可达的一侧不受影响。
-- **恢复**：列表合并展示本地与云端快照；下载、写回都有进度，可随时取消；云端快照会缓存到本地，二次恢复不再重复下载。
-- **自动更新**：可在 GitHub / GitCode 之间切换更新源（默认 GitHub），支持同版本新构建提示；下载后校验 SHA256，通过后由辅助进程覆盖 exe 并重启。
+- **恢复**：备份页顶部以四格概览展示最近备份 / 恢复时间与本地 / 云端快照数；列表合并展示本地与云端快照，图标标识所在位置；下载、写回都有进度，可随时取消；云端快照会缓存到本地，二次恢复不再重复下载。
+- **自动更新**：可在 GitHub / GitCode 之间切换更新源（默认 GitHub），支持同版本新构建提示；GitHub 下载会在 5 秒内检测连通性与速度，不通或低于 100KB/s 时自动回退到 ghfast.top / gh-proxy.com 镜像（仅 GitHub release 附件，GitCode 不受影响）；下载后校验 SHA256，通过后由辅助进程覆盖 exe 并重启。
 
 ## WebDAV 地址
 
@@ -53,6 +54,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 | Pi（`~/.pi/agent`） | 配置、凭据、规则与技能 |
 | Oh My Pi（`~/.omp/agent`） | 配置、MCP、规则、技能与 profile |
 | DSH Harness（`~/.dsh`） | 设置、profile、技能与凭据 |
+| SSH（`~/.ssh`） | SSH 配置、私钥、公钥与 known_hosts |
 
 `.bak`、`.old`、`.orig`、`.tmp`、`.swp`、`~` 结尾的备份与临时残留文件在任何位置都不会进入快照；会话记录、日志、SQLite 数据库、字节码缓存（`__pycache__`）、团队收件箱（`inboxes`，成员间对话）与插件市场的下载缓存（`marketplaces`，含各平台二进制）也不会进入快照（CC Switch 的配置表由专用导出处理）。
 
@@ -75,7 +77,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 ```powershell
 python build.py              # 版本号取自 main.go 的 appVersion
-python build.py 0.3.3        # 指定版本号
+python build.py 0.3.4        # 指定版本号
 python build.py --fix        # 先 gofmt / goimports 再构建
 python build.py --skip-tests # 跳过单元测试
 python build.py --check      # 只做检查与测试，不产出二进制

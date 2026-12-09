@@ -145,6 +145,10 @@ var sources = []sourceMeta{
 		id: "dsh", title: "DSH Harness (~/.dsh)", desc: "设置、profile、技能与凭据",
 		parts: map[string]string{"dsh.config": "配置与凭证（settings.yaml、.env、.credentials.yaml、profiles、skills）"},
 	},
+	{
+		id: "ssh", title: "SSH (~/.ssh)", desc: "SSH 配置、私钥、公钥与已知主机",
+		parts: map[string]string{partSSH: "SSH 目录（config、私钥、known_hosts 等）"},
+	},
 }
 
 // selectionParts 返回被勾选的 part ID 列表（用于写入 manifest）。
@@ -156,7 +160,7 @@ func selectionParts(selection map[string]bool) []string {
 	var out []string
 	for _, m := range sources {
 		for id := range m.parts {
-			if selected(selection, id) {
+			if Selected(selection, id) {
 				out = append(out, id)
 			}
 		}
@@ -164,19 +168,13 @@ func selectionParts(selection map[string]bool) []string {
 	return out
 }
 
-// selected 判断某个 part 是否被选中：selection 为 nil、缺 key 或值为 true 都算选中。
-// 导出给 appservice 使用。
+// Selected 判断某个 part 是否被选中：selection 为 nil、缺 key 或值为 true 都算选中。
 func Selected(selection map[string]bool, part string) bool {
 	if selection == nil {
 		return true
 	}
 	v, ok := selection[part]
 	return !ok || v
-}
-
-// selected 是包内别名。
-func selected(selection map[string]bool, part string) bool {
-	return Selected(selection, part)
 }
 
 // DiscoverSources 检测本机各备份来源与子项的存在性，供界面渲染多选框。

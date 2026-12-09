@@ -235,6 +235,66 @@ func isJunk(snap string) bool {
 	return false
 }
 
+// SSH 目录整目录备份，并能映射回本机路径。
+func TestSSHDirectory(t *testing.T) {
+	home := t.TempDir()
+	for rel, body := range map[string]string{
+		".ssh/config":         "Host github.com",
+		".ssh/id_ed25519":     "PRIVATE KEY",
+		".ssh/id_ed25519.pub": "ssh-ed25519 AAAA",
+		".ssh/known_hosts":    "github.com ssh-ed25519",
+	} {
+		writeFile(t, home, rel, body)
+	}
+
+	all, err := backup.Collect(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range all {
+		got[f.Snap] = true
+	}
+	want := map[string]string{
+		"ssh/config":         ".ssh/config",
+		"ssh/id_ed25519":     ".ssh/id_ed25519",
+		"ssh/id_ed25519.pub": ".ssh/id_ed25519.pub",
+		"ssh/known_hosts":    ".ssh/known_hosts",
+	}
+	for snap, rel := range want {
+		if !got[snap] {
+			t.Errorf("缺少 %s", snap)
+			continue
+		}
+		target, ok := backup.LocalPath(home, snap)
+		if !ok {
+			t.Errorf("LocalPath(%s) 被拒绝", snap)
+			continue
+		}
+		if target != filepath.Join(home, filepath.FromSlash(rel)) {
+			t.Errorf("LocalPath(%s) = %q, 期望 %q", snap, target, rel)
+		}
+	}
+
+	// 来源发现：本机存在时应标记为 found。
+	var sshFound bool
+	for _, s := range backup.DiscoverSources(home) {
+		if s.ID != "ssh" {
+			continue
+		}
+		sshFound = true
+		if !s.Found {
+			t.Error("本机存在 .ssh，来源应标记为 found")
+		}
+		if len(s.Parts) != 1 {
+			t.Errorf("ssh 来源应有 1 个子项，实际 %d", len(s.Parts))
+		}
+	}
+	if !sshFound {
+		t.Error("DiscoverSources 缺少 ssh 来源")
+	}
+}
+
 // 内容指纹只随内容变化：条目顺序不同不影响结果，内容变了就不同。
 func TestFingerprintStable(t *testing.T) {
 	a := []backup.Entry{{Path: "a", SHA256: "1"}, {Path: "b", SHA256: "2"}}

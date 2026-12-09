@@ -16,21 +16,18 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/abluns/ai-backpack/internal/config"
 )
 
-// 发行版仓库。变量形式便于测试时替换；repoName 与 config.AppName 同源，
-// 改产品名时数据目录、快照前缀与发行版仓库约定一起联动。
 var (
+	// repoOwner 与 repoName 描述发行版仓库，变量形式便于测试时替换；
+	// repoName 与 config.AppName 同源，改产品名时数据目录、快照前缀与仓库约定一起联动。
 	repoOwner = "abluns"
 	repoName  = config.AppName
-)
 
-const userAgent = config.AppName + "-updater/1.0"
-
-var (
 	// ErrNoRelease 表示仓库还没有创建发行版。
 	ErrNoRelease = errors.New("仓库还没有发布版本")
 	// ErrNoExecutable 表示最新发行版里没有 Windows 可执行文件。
@@ -40,6 +37,17 @@ var (
 	// ErrSourceAuth 表示来源接口需要访问令牌。
 	ErrSourceAuth = errors.New("更新源需要访问令牌")
 )
+
+// 更新时间参数集中在这里：检查接口的短超时、下载的宽限总时长，
+// 以及镜像线路的建连/速度探测窗口与最低速度，调整只改这一处。
+const (
+	apiTimeout      = 20 * time.Second
+	downloadTimeout = 30 * time.Minute
+	probeWindow     = 5 * time.Second
+	minSpeed        = 100 * 1024 // 字节/秒
+)
+
+const userAgent = config.AppName + "-updater/1.0"
 
 // Source 是发行版托管平台。
 type Source string
@@ -112,8 +120,8 @@ func lookupSource(s Source) (sourceSpec, bool) {
 }
 
 var (
-	apiClient      = &http.Client{Timeout: 20 * time.Second}
-	downloadClient = &http.Client{Timeout: 30 * time.Minute}
+	apiClient      = &http.Client{Timeout: apiTimeout}
+	downloadClient = &http.Client{Timeout: downloadTimeout}
 )
 
 // Asset 是发行版里的一个附件。
@@ -387,17 +395,28 @@ func IsNewer(rel *Release, currentVersion, installedTag string, installedAt time
 }
 
 // Progress 是下载进度回调，total 未知时为 -1。
+// 约定：下载线路切换时回调一次 (0, -1)，界面应把进度重置为不确定态，而不是保留旧值。
 type Progress func(received, total int64)
 
 // Download 把 url 下载到 dest。dest 所在目录会自动创建。
 func Download(ctx context.Context, url, dest string, progress Progress) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	return fetchToFile(ctx, downloadClient, url, dest, progress, func(w io.Writer, body io.Reader, _ *progressWriter) error {
+		_, err := io.Copy(w, body)
+		return err
+	})
+}
+
+// fetchToFile 是 Download 与镜像探测共用的下载骨架：构造带 UA 的请求、校验 2xx、
+// 建目录打开目标文件并包装进度计数，拷贝交给 copyFn 驱动（镜像层据此在拷贝期间
+// 挂速度判定），结束后统一 Sync/Close。client 由调用方选择，ctx 自带取消与超时。
+func fetchToFile(ctx context.Context, client *http.Client, rawURL, dest string, progress Progress, copyFn func(w io.Writer, body io.Reader, pw *progressWriter) error) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("User-Agent", userAgent)
 
-	resp, err := downloadClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("下载更新失败：%w", err)
 	}
@@ -409,16 +428,13 @@ func Download(ctx context.Context, url, dest string, progress Progress) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return err
 	}
-
 	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
-	var w io.Writer = f
-	if progress != nil {
-		w = &progressWriter{w: f, total: resp.ContentLength, fn: progress}
-	}
-	if _, err := io.Copy(w, resp.Body); err != nil {
+
+	pw := &progressWriter{w: f, total: resp.ContentLength, fn: progress}
+	if err := copyFn(pw, resp.Body, pw); err != nil {
 		_ = f.Close()
 		return err
 	}
@@ -432,19 +448,20 @@ func Download(ctx context.Context, url, dest string, progress Progress) error {
 type progressWriter struct {
 	w     io.Writer
 	total int64
-	done  int64
+	done  atomic.Int64
 	fn    Progress
 	last  time.Time
 }
 
 func (p *progressWriter) Write(b []byte) (int, error) {
 	n, err := p.w.Write(b)
-	p.done += int64(n)
+	p.done.Add(int64(n))
 	if p.fn != nil {
 		now := time.Now()
-		if now.Sub(p.last) >= 100*time.Millisecond || (p.total > 0 && p.done >= p.total) || err != nil {
+		done := p.done.Load()
+		if now.Sub(p.last) >= 100*time.Millisecond || (p.total > 0 && done >= p.total) || err != nil {
 			p.last = now
-			p.fn(p.done, p.total)
+			p.fn(done, p.total)
 		}
 	}
 	return n, err
