@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/abluns/ai-backpack/internal/update"
 )
@@ -46,29 +45,20 @@ func TestParseVersionAndCompare(t *testing.T) {
 }
 
 func TestIsNewer(t *testing.T) {
-	created := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
-	rel := func(tag string, at time.Time) *update.Release {
-		return &update.Release{TagName: tag, CreatedAt: at}
+	rel := func(tag string) *update.Release {
+		return &update.Release{TagName: tag}
 	}
 
-	if !update.IsNewer(rel("v0.2.0", created), "0.1.0", "", time.Time{}) {
+	if !update.IsNewer(rel("v0.2.0"), "0.1.0") {
 		t.Fatal("更高版本号应提示更新")
 	}
-	if update.IsNewer(rel("v0.0.9", created), "0.1.0", "", time.Time{}) {
+	if update.IsNewer(rel("v0.0.9"), "0.1.0") {
 		t.Fatal("更低版本号不应提示更新")
 	}
-	// 本地构建与远程同版本时不应误报，即使远程创建时间更晚。
-	if update.IsNewer(rel("v0.1.0", created), "0.1.0", "", time.Time{}) {
-		t.Fatal("同版本号且未安装过发行版时不应提示更新")
-	}
-
-	// 已安装同版本发行版：远程重新发布更晚的构建才提示。
-	installedAt := created.Add(-time.Hour)
-	if update.IsNewer(rel("v0.2.0", created), "0.1.0", "v0.2.0", created) {
-		t.Fatal("已经安装过该版本时不应重复提示")
-	}
-	if !update.IsNewer(rel("v0.2.0", created), "0.1.0", "v0.2.0", installedAt) {
-		t.Fatal("同版本号重新发布后应再次提示")
+	// 本地构建与远程同版本时不应误报；发布时间不参与判定，
+	// 跨更新源的同版本发布时间先后不构成提示依据。
+	if update.IsNewer(rel("v0.1.0"), "0.1.0") {
+		t.Fatal("同版本号不应提示更新")
 	}
 }
 

@@ -46,10 +46,6 @@ type Config struct {
 	// 内容没变化时据此跳过打包上传，避免每天堆一份一模一样的快照。
 	LastFingerprint string `json:"lastFingerprint,omitempty"`
 	LastBackupName  string `json:"lastBackupName,omitempty"`
-	// InstalledRelease 记录最近一次成功安装的发行版 tag，InstalledReleaseAt 记录其发布时间。
-	// 同版本号重新发布时，用它判断是否已经安装过，避免反复提示同一个更新。
-	InstalledRelease   string `json:"installedRelease,omitempty"`
-	InstalledReleaseAt string `json:"installedReleaseAt,omitempty"`
 	// UpdateSource 是检查更新使用的来源（github / gitcode），空值视为 github。
 	UpdateSource string `json:"updateSource,omitempty"`
 	// CloseToTray 开启后，点窗口关闭按钮只隐藏到通知栏托盘，不退出；

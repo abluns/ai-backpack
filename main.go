@@ -2176,12 +2176,8 @@ func (a *app) checkUpdate(manual bool) {
 				// 失败信息已在「关于」页内联显示，不再额外弹框打扰。
 				a.updateErr = "检查更新失败（" + update.SourceName(src) + "）：" + err.Error()
 			default:
-				installedAt := time.Time{}
-				if t, e := time.Parse(time.RFC3339, a.cfg.InstalledReleaseAt); e == nil {
-					installedAt = t
-				}
 				a.latestRelease = rel
-				a.updateAvailable = update.IsNewer(rel, config.AppVersion, a.cfg.InstalledRelease, installedAt)
+				a.updateAvailable = update.IsNewer(rel, config.AppVersion)
 			}
 			a.win.Invalidate()
 		})
@@ -2274,13 +2270,13 @@ func (a *app) beginUpdateDownload() {
 		})
 		time.Sleep(600 * time.Millisecond)
 		win.Update(func() {
-			a.applyDownloadedUpdate(rel, dest)
+			a.applyDownloadedUpdate(dest)
 		})
 	}()
 }
 
 // applyDownloadedUpdate 启动更新辅助进程并退出当前程序。
-func (a *app) applyDownloadedUpdate(rel *update.Release, newExe string) {
+func (a *app) applyDownloadedUpdate(newExe string) {
 	exe, err := os.Executable()
 	if err != nil {
 		a.busy = false
@@ -2290,11 +2286,7 @@ func (a *app) applyDownloadedUpdate(rel *update.Release, newExe string) {
 		a.win.Invalidate()
 		return
 	}
-	releasedAt := ""
-	if !rel.CreatedAt.IsZero() {
-		releasedAt = rel.CreatedAt.Format(time.RFC3339)
-	}
-	if err := update.LaunchApply(newExe, exe, rel.TagName, releasedAt); err != nil {
+	if err := update.LaunchApply(newExe, exe); err != nil {
 		a.busy = false
 		a.updateDlgOpen = false
 		a.updatePhase = ""

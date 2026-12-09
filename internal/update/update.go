@@ -366,10 +366,10 @@ func (v Version) Compare(other Version) int {
 	return 0
 }
 
-// IsNewer 判断发行版是否比当前程序新。
-// 只有版本号更大才算新。版本号相同时，仅当当前程序正是从该 tag 安装的，
-// 且发行版比安装时间更晚（同版本重发）才提示，避免本地同版本构建误报更新。
-func IsNewer(rel *Release, currentVersion, installedTag string, installedAt time.Time) bool {
+// IsNewer 判断发行版是否比正在运行的版本新：只比较语义化版本号，
+// 同版本一律视为无更新（同版本号的重新构建请改用新的版本号发布），
+// 发布时间不参与判定。运行版本无法解析时保守视为有更新。
+func IsNewer(rel *Release, currentVersion string) bool {
 	if rel == nil {
 		return false
 	}
@@ -377,16 +377,6 @@ func IsNewer(rel *Release, currentVersion, installedTag string, installedAt time
 	if !ok {
 		return false
 	}
-
-	if installedTag != "" {
-		if installed, ok := ParseVersion(installedTag); ok && installed.Compare(latest) == 0 {
-			if installedAt.IsZero() {
-				return false
-			}
-			return rel.CreatedAt.After(installedAt)
-		}
-	}
-
 	current, ok := ParseVersion(currentVersion)
 	if !ok {
 		return true

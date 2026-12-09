@@ -27,8 +27,7 @@ var (
 )
 
 // LaunchApply 复制一份当前程序作为更新辅助进程，等主程序退出后覆盖 target 并重启。
-// tag 与 releasedAt 会在覆盖成功后写入本机配置，避免同版本重复提示更新。
-func LaunchApply(newExe, target, tag, releasedAt string) error {
+func LaunchApply(newExe, target string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("获取当前程序路径失败：%w", err)
@@ -38,7 +37,7 @@ func LaunchApply(newExe, target, tag, releasedAt string) error {
 	if err := copyFile(self, helper); err != nil {
 		return fmt.Errorf("准备更新程序失败：%w", err)
 	}
-	cmd := exec.Command(helper, config.ApplyFlag, newExe, target, strconv.Itoa(os.Getpid()), tag, releasedAt)
+	cmd := exec.Command(helper, config.ApplyFlag, newExe, target, strconv.Itoa(os.Getpid()))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("启动更新程序失败：%w", err)
@@ -49,7 +48,7 @@ func LaunchApply(newExe, target, tag, releasedAt string) error {
 
 // RunApplyHelper 处理更新辅助进程。args 不含程序名。
 func RunApplyHelper(args []string) int {
-	if len(args) != 6 {
+	if len(args) != 4 {
 		return 2
 	}
 	// 辅助进程会写配置。
@@ -58,7 +57,6 @@ func RunApplyHelper(args []string) int {
 	if err != nil {
 		return 2
 	}
-	tag, releasedAt := args[4], args[5]
 
 	waitForProcess(pid)
 
@@ -75,14 +73,6 @@ func RunApplyHelper(args []string) int {
 			fmt.Sprintf("无法覆盖当前程序：\n%s\n\n错误：%v\n\n新版已保存在：\n%s\n\n请关闭占用该文件的程序后手动替换。",
 				target, replaceErr, newExe))
 		return 1
-	}
-
-	if tag != "" {
-		if cfg, err := config.LoadOrCreate(); err == nil {
-			cfg.InstalledRelease = tag
-			cfg.InstalledReleaseAt = releasedAt
-			_ = config.Save(cfg)
-		}
 	}
 
 	if err := exec.Command(target).Start(); err != nil {
