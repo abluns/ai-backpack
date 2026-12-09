@@ -20,7 +20,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/abluns/ai-backpack/internal/appservice"
-	"github.com/abluns/ai-backpack/internal/autostart"
 	"github.com/abluns/ai-backpack/internal/config"
 	"github.com/abluns/ai-backpack/internal/restore"
 	"github.com/abluns/ai-backpack/internal/update"
@@ -86,6 +85,9 @@ var (
 	iconSources  = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>`)
 	iconRemote   = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`)
 	iconAbout    = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`)
+	iconSettings = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.27a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.7.75l-.17.29a2 2 0 0 0 .14 2.44l.2.27a2 2 0 0 1 .29 2.44l-.09.16a2 2 0 0 0 .27 2.7l.15.08a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.27a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.7-.75l.17-.29a2 2 0 0 0-.14-2.44l-.2-.27a2 2 0 0 1-.29-2.44l.09-.16a2 2 0 0 0-.27-2.7l-.15-.08a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`)
+	iconPower    = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" x2="12" y1="2" y2="12"/></svg>`)
+	iconMinimize = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></svg>`)
 	iconClose    = sidebarIcon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`)
 )
 
@@ -119,7 +121,12 @@ type app struct {
 	cfg      *config.Config // 输入控件直接绑定其字段
 	password string         // 不回显已保存的密码；留空表示沿用
 
-	autoStart bool // 开机自启开关，真实状态以注册表 Run 键为准
+	autoStart bool // 开机自启开关，真实状态由 MyGo 官方 Run 键实现维护
+
+	tray          *mygo.Tray     // 通知栏图标
+	trayAutoStart *mygo.MenuItem // 托盘菜单里的开机启动项，用于同步勾选状态
+
+	quitting bool // App.Quit 的退出序列进行中，窗口 close 须放行
 
 	sources   []appservice.SourceSelectionInfo // 本机检测到的备份来源
 	selection map[string]bool                  // part ID -> 是否纳入
@@ -212,6 +219,12 @@ func main() {
 		os.Exit(update.RunApplyHelper(os.Args[1:]))
 	}
 
+	// 单实例：已有一个实例在跑时，新进程把命令行与工作目录转给它后直接退出；
+	// 第一个实例在 OnSecondInstance 里把主窗口调到前台。
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+
 	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		log.Fatal(err)
@@ -230,7 +243,14 @@ func main() {
 	cfg.UpdateSource = string(update.NormalizeSource(cfg.UpdateSource))
 	a.updateSourceIdx = updateSourceIndex(update.Source(cfg.UpdateSource))
 	a.remoteKey = remoteIdentity(cfg)
-	a.autoStart = autostart.Enabled()
+
+	// App.Quit 的退出序列会逐个走窗口 close 事件，「最小化到托盘」的关闭拦截
+	// 必须在退出期间放行，否则托盘「退出程序」会被当作窗口关闭而取消。
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
+	mygo.App.OnQuitCanceled(func() { a.quitting = false })
+
+	// 再次双击 exe：新进程被单实例闸转手后退出，这里把主窗口调到前台。
+	mygo.App.OnSecondInstance(func([]string, string) { a.showFromTray() })
 
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
@@ -245,6 +265,15 @@ func main() {
 		if err := a.win.SetIcon(logoPNG); err != nil {
 			log.Printf("设置窗口图标失败: %v", err)
 		}
+		// 开启「关闭到托盘」时拦截窗口关闭，只隐藏不退出；退出序列进行中放行。
+		a.win.OnClose(func(e *mygo.CloseEvent) {
+			if a.cfg.CloseToTray && !a.quitting {
+				e.PreventDefault()
+				a.win.Hide()
+			}
+		})
+		a.autoStart = mygo.App.OpenAtLogin()
+		a.setUpTray()
 		a.loadSources()
 		a.refreshLocal()
 		// 启动时静默检查一次更新；失败只在「关于」页显示，不干扰使用。
@@ -294,6 +323,7 @@ func (a *app) sidebar(c *ui.Context) {
 			ui.SidebarItem(c, "/backup", iconBackup, "备份与恢复")
 			ui.SidebarItem(c, "/sources", iconSources, "备份内容")
 			ui.SidebarItem(c, "/remote", iconRemote, "WebDAV 设置")
+			ui.SidebarItem(c, "/settings", iconSettings, "设置")
 			ui.SidebarItem(c, "/about", iconAbout, "关于")
 		}).Grow(1).Label("导航").Changed() {
 			a.router.Push(page)
@@ -340,6 +370,9 @@ func (a *app) page(c *ui.Context, r *ui.Route) {
 	case r.Match("/remote"):
 		r.Title("WebDAV 设置")
 		a.remotePage(c)
+	case r.Match("/settings"):
+		r.Title("设置")
+		a.settingsPage(c)
 	case r.Match("/about"):
 		r.Title("关于")
 		a.aboutPage(c)
@@ -572,13 +605,22 @@ func (a *app) setPartChecked(part string, on bool) {
 	a.persistSelection()
 }
 
+// persistConfig 把当前配置写盘：失败弹框说明来源，无论成败都刷新界面，
+// 返回是否写入成功。成功后的提示由调用方按各自文案补充。
+func (a *app) persistConfig(source string) bool {
+	err := config.Save(a.cfg)
+	a.win.Invalidate()
+	if err != nil {
+		a.showDialog("保存"+source+"失败", err.Error())
+		return false
+	}
+	return true
+}
+
 // persistSelection 把当前选择写入配置并立即落盘，避免上传时遗漏。
 func (a *app) persistSelection() {
 	a.cfg.Sources = a.selection
-	if err := config.Save(a.cfg); err != nil {
-		a.showDialog("保存备份内容选择失败", err.Error())
-	}
-	a.win.Invalidate()
+	a.persistConfig("备份内容选择")
 }
 
 // providerHint 返回服务商相关的地址填写提示，避免用户把模板原样当成真实地址。
@@ -637,10 +679,7 @@ func (a *app) formCard(c *ui.Context) {
 			ui.Field(c, "保留份数", func() {
 				if ui.Select(c, &a.keepLabel, keepOptions).Width(160).Changed() {
 					a.cfg.KeepSnapshots = config.ParseKeep(a.keepLabel)
-					if err := config.Save(a.cfg); err != nil {
-						a.showDialog("保存保留份数失败", err.Error())
-					}
-					a.win.Invalidate()
+					a.persistConfig("保留份数")
 				}
 				fieldHint(c, "本地与云端共用。")
 			})
@@ -1134,49 +1173,129 @@ func (a *app) aboutPage(c *ui.Context) {
 			stepRow(c, 3, "点「立即备份」上传；恢复时在同一页的快照列表里选择一份。")
 		})
 	})
-
-	a.autoStartCard(c)
 }
 
-// autoStartCard 是「关于」页底部的开机自启卡片：开关直接读写注册表 Run 键。
-func (a *app) autoStartCard(c *ui.Context) {
+// setUpTray 创建通知栏图标与右键菜单。窗口隐藏到托盘后托盘是唯一入口，
+// 左键点击恢复窗口；菜单项的 Click 回调在主线程执行，可直接改界面状态。
+func (a *app) setUpTray() {
+	icon, err := trayIconPNG()
+	if err != nil {
+		log.Printf("生成托盘图标失败: %v", err)
+		a.toast("通知栏图标不可用：" + err.Error())
+		return
+	}
+	tray, err := mygo.NewTray(mygo.TrayOptions{
+		ID:      config.AppName,
+		Icon:    icon,
+		ToolTip: config.DisplayName,
+	})
+	if err != nil {
+		log.Printf("创建托盘图标失败: %v", err)
+		a.toast("通知栏图标不可用：" + err.Error())
+		return
+	}
+	a.tray = tray
+	a.trayAutoStart = &mygo.MenuItem{
+		Label: "开机启动", Type: mygo.MenuItemCheckbox, Checked: a.autoStart,
+		Click: func(it *mygo.MenuItem, _ *mygo.Window) { a.setAutoStart(it.Checked) },
+	}
+	menu := mygo.NewMenu([]*mygo.MenuItem{
+		{Label: "仪表盘", Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showFromTray()
+			a.router.Push("/overview")
+		}},
+		{Label: "立即备份", Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showFromTray()
+			a.runBackup()
+		}},
+		a.trayAutoStart,
+		{Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showFromTray()
+			a.router.Push("/settings")
+		}},
+		mygo.Separator(),
+		{Label: "退出程序", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+	})
+	tray.SetMenu(menu)
+	tray.OnClick(func() { a.showFromTray() })
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { tray.Destroy() })
+}
+
+// showFromTray 从托盘打开主窗口。Show 用 SW_SHOW 激活窗口，但对最小化的
+// 窗口不带还原语义，须先 Restore 才能从任务栏缩起状态回到前台。
+func (a *app) showFromTray() {
+	if a.win.IsMinimized() {
+		a.win.Restore()
+	}
+	a.win.Show()
+	a.win.Invalidate()
+}
+
+// settingsPage 设置页：开机自启与窗口关闭行为。
+func (a *app) settingsPage(c *ui.Context) {
+	a.pageHeader(c, "设置", "开机自启与窗口关闭行为")
+	a.autoStartCard(c)
+	a.closeCard(c)
+}
+
+// settingHead 是设置卡片的行头：着色图标盒 + 标题与其下说明小字，Grow 撑开
+// 把右侧控件推到卡片最右。
+func settingHead(c *ui.Context, icon *ui.SVG, title, hint string) {
+	t := c.Theme()
+	ui.Box(c).Size(36, 36).Radius(t.Radius).Background(t.Accent.Alpha(0.1)).
+		Center().Children(func() {
+		ui.Icon(c, icon).FontSize(18).TextColor(t.Accent)
+	})
+	ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
+		ui.Text(c, title).Bold().SingleLine()
+		ui.Text(c, hint).FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
+	})
+}
+
+// closeCard 关闭行为卡片：开关名即开关含义（开启 = 最小化到托盘），避免歧义。
+// 改动立即落盘，与保留份数下拉的做法一致。
+func (a *app) closeCard(c *ui.Context) {
 	card(c, func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			accentBar(c)
-			ui.Text(c, "开机自启").Bold()
-			if a.autoStart {
-				statusBadge(c, "已开启", c.Theme().Success)
-			}
-		})
-		ui.Form(c, func() {
-			ui.Field(c, "启用", func() {
-				on := a.autoStart
-				if ui.Switch(c, &on).Changed() {
-					a.setAutoStart(on)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			settingHead(c, iconMinimize, "最小化到托盘",
+				"开启：点关闭按钮隐藏到通知栏，左键托盘图标重新打开；关闭：点关闭按钮直接退出程序")
+			if ui.Switch(c, &a.cfg.CloseToTray).Changed() {
+				if a.persistConfig("设置") {
+					a.toast("设置已保存。")
 				}
-				fieldHint(c, "登录 Windows 后自动运行；关闭会从注册表删除自启条目。")
-			})
+			}
 		})
 	})
 }
 
-// setAutoStart 切换开机自启。注册表操作很快，在主线程直接执行；
-// 失败时回读真实状态让开关回弹。
+// autoStartCard 是开机自启卡片：开关走 MyGo 官方的登录自启实现，
+// 托盘菜单的「开机启动」与此开关同步。
+func (a *app) autoStartCard(c *ui.Context) {
+	card(c, func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			settingHead(c, iconPower, "开机自启",
+				"登录 Windows 后自动运行；托盘菜单的「开机启动」与此开关同步")
+			on := a.autoStart
+			if ui.Switch(c, &on).Changed() {
+				a.setAutoStart(on)
+			}
+		})
+	})
+}
+
+// setAutoStart 切换开机自启（MyGo 官方实现，写当前用户 Run 键）。
+// 失败时回读真实状态，界面开关与托盘菜单的勾选一起回弹。
 func (a *app) setAutoStart(on bool) {
-	var err error
-	if on {
-		err = autostart.Enable()
-	} else {
-		err = autostart.Disable()
-	}
-	if err != nil {
-		a.autoStart = autostart.Enabled()
+	if err := mygo.App.SetOpenAtLogin(on); err != nil {
+		on = mygo.App.OpenAtLogin()
 		a.showDialog("设置开机自启失败", err.Error())
-		a.win.Invalidate()
-		return
+	} else {
+		a.toast("开机自启已" + boolOnOff(on) + "。")
 	}
 	a.autoStart = on
-	a.toast("开机自启已" + boolOnOff(on) + "。")
+	if a.trayAutoStart != nil {
+		a.trayAutoStart.SetChecked(on)
+	}
 	a.win.Invalidate()
 }
 
@@ -1275,12 +1394,10 @@ func buildInfo() (string, time.Time) {
 // persistAuto 把自动备份设置落盘。
 func (a *app) persistAuto() {
 	a.cfg.AutoBackupHours = config.ParseAutoBackupHours(a.autoHours)
-	if err := config.Save(a.cfg); err != nil {
-		a.showDialog("保存自动备份设置失败", err.Error())
+	if a.persistConfig("自动备份设置") {
+		a.toast(fmt.Sprintf("自动备份已%s（间隔 %d 小时），仅软件运行期间生效。",
+			boolOnOff(a.cfg.AutoBackup), a.cfg.AutoBackupHours))
 	}
-	a.toast(fmt.Sprintf("自动备份已%s（间隔 %d 小时），仅软件运行期间生效。",
-		boolOnOff(a.cfg.AutoBackup), a.cfg.AutoBackupHours))
-	a.win.Invalidate()
 }
 
 // snapshotRowView 渲染一行快照，带恢复与删除按钮。
@@ -2004,9 +2121,7 @@ func (a *app) currentUpdateSource() update.Source {
 func (a *app) switchUpdateSource() {
 	src := a.currentUpdateSource()
 	a.cfg.UpdateSource = string(src)
-	if err := config.Save(a.cfg); err != nil {
-		a.showDialog("保存失败", err.Error())
-		a.win.Invalidate()
+	if !a.persistConfig("更新源") {
 		return
 	}
 	a.updateChecked = false
@@ -2018,7 +2133,6 @@ func (a *app) switchUpdateSource() {
 	a.updateCooldownUntil = time.Time{}
 	a.checkUpdate(false)
 	a.toast("已切换到 " + update.SourceName(src) + " 更新源。")
-	a.win.Invalidate()
 }
 
 // checkUpdate 查询当前更新源的最新发行版。manual 为 true 时把失败结果也弹框告知。
@@ -2557,15 +2671,12 @@ func (a *app) startBackup() {
 // saveConfig 把表单写入配置文件。写文件很快，直接在主线程完成。
 func (a *app) saveConfig() {
 	a.applyPasswordToCfg()
-	if err := config.Save(a.cfg); err != nil {
-		a.showDialog("保存配置失败", err.Error())
-		a.win.Invalidate()
+	if !a.persistConfig("配置") {
 		return
 	}
 	// 换了 WebDAV 目标：丢弃上一台服务器的云端列表，并按新地址重新拉取。
 	a.applyRemoteTarget()
 	a.toast("配置已保存。")
-	a.win.Invalidate()
 }
 
 // applyRemoteTarget 在 WebDAV 目标（地址/账号/根目录）变化时，丢弃上一台服务器的

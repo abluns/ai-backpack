@@ -353,8 +353,8 @@ def build(go, version):
     info(f"    SHA256  : {digest}")
     info()
     info("  发布步骤")
-    info(f"    1. 在 GitCode 创建 tag 为 v{version} 的发行版")
-    info(f"    2. 上传 {target.name}（GitCode 会记录 sha256 digest）")
+    info(f"    1. 在更新源平台（GitHub / GitCode 等）创建 tag 为 v{version} 的发行版")
+    info(f"    2. 上传 {target.name}（平台会记录 sha256 digest，GitHub 还可另附 .sha256 文件）")
     info(f"    3. 可选：附上 {checksum.name} 作为旧接口兜底")
     info()
 

@@ -52,6 +52,9 @@ type Config struct {
 	InstalledReleaseAt string `json:"installedReleaseAt,omitempty"`
 	// UpdateSource 是检查更新使用的来源（github / gitcode），空值视为 github。
 	UpdateSource string `json:"updateSource,omitempty"`
+	// CloseToTray 开启后，点窗口关闭按钮只隐藏到通知栏托盘，不退出；
+	// 退出走托盘菜单的「退出程序」。空值视为直接退出。
+	CloseToTray bool `json:"closeToTray,omitempty"`
 }
 
 // HomeDir 返回当前用户的主目录。
