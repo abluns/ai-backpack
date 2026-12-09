@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -124,9 +123,6 @@ func TestCollectSkipsWindowsJunction(t *testing.T) {
 // makeJunctionHome 造一个「技能真身 + 目录 junction」的主目录，返回 junction 路径。
 func makeJunctionHome(t *testing.T) (home, link string) {
 	t.Helper()
-	if runtime.GOOS != "windows" {
-		t.Skip("仅验证 Windows 目录 junction")
-	}
 	home = t.TempDir()
 	target := filepath.Join(home, ".agents", "skills", "ask-matt")
 	if err := os.MkdirAll(target, 0o755); err != nil {
@@ -413,9 +409,6 @@ func TestRestoreRejectsLinkOutsideHome(t *testing.T) {
 
 // 目标在主目录之外的链接不记录，但要作为警告暴露出来，避免静默丢失。
 func TestCollectWarnsOnLinkOutsideHome(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("仅验证 Windows 目录 junction")
-	}
 	home := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "elsewhere")
 	if err := os.MkdirAll(outside, 0o755); err != nil {
@@ -445,9 +438,6 @@ func TestCollectWarnsOnLinkOutsideHome(t *testing.T) {
 // 白名单入口本身是指向主目录外的 junction 时，链接无法重建，
 // 必须跟随目标收集内容，不能让技能整目录静默丢失。
 func TestSkillsJunctionOutsideHomeStillBackedUp(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("仅验证 Windows 目录 junction")
-	}
 	home := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "skills-real")
 	if err := os.MkdirAll(outside, 0o755); err != nil {

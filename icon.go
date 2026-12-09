@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// logoPNG 是窗口图标与界面品牌图，由 tools/make_icon.py 从 assets/icon.png 生成。
+// logoPNG 是窗口图标与界面品牌图，来自 assets/logo.png。
 // 用方形母版而不是原图，避免 Windows 把非方形图片拉伸到图标槽位时变形。
 //
 //go:embed assets/logo.png

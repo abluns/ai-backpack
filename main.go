@@ -20,6 +20,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/abluns/ai-backpack/internal/appservice"
+	"github.com/abluns/ai-backpack/internal/autostart"
 	"github.com/abluns/ai-backpack/internal/config"
 	"github.com/abluns/ai-backpack/internal/restore"
 	"github.com/abluns/ai-backpack/internal/update"
@@ -117,6 +118,8 @@ type app struct {
 
 	cfg      *config.Config // 输入控件直接绑定其字段
 	password string         // 不回显已保存的密码；留空表示沿用
+
+	autoStart bool // 开机自启开关，真实状态以注册表 Run 键为准
 
 	sources   []appservice.SourceSelectionInfo // 本机检测到的备份来源
 	selection map[string]bool                  // part ID -> 是否纳入
@@ -227,6 +230,7 @@ func main() {
 	cfg.UpdateSource = string(update.NormalizeSource(cfg.UpdateSource))
 	a.updateSourceIdx = updateSourceIndex(update.Source(cfg.UpdateSource))
 	a.remoteKey = remoteIdentity(cfg)
+	a.autoStart = autostart.Enabled()
 
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
@@ -1130,6 +1134,50 @@ func (a *app) aboutPage(c *ui.Context) {
 			stepRow(c, 3, "点「立即备份」上传；恢复时在同一页的快照列表里选择一份。")
 		})
 	})
+
+	a.autoStartCard(c)
+}
+
+// autoStartCard 是「关于」页底部的开机自启卡片：开关直接读写注册表 Run 键。
+func (a *app) autoStartCard(c *ui.Context) {
+	card(c, func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			accentBar(c)
+			ui.Text(c, "开机自启").Bold()
+			if a.autoStart {
+				statusBadge(c, "已开启", c.Theme().Success)
+			}
+		})
+		ui.Form(c, func() {
+			ui.Field(c, "启用", func() {
+				on := a.autoStart
+				if ui.Switch(c, &on).Changed() {
+					a.setAutoStart(on)
+				}
+				fieldHint(c, "登录 Windows 后自动运行；关闭会从注册表删除自启条目。")
+			})
+		})
+	})
+}
+
+// setAutoStart 切换开机自启。注册表操作很快，在主线程直接执行；
+// 失败时回读真实状态让开关回弹。
+func (a *app) setAutoStart(on bool) {
+	var err error
+	if on {
+		err = autostart.Enable()
+	} else {
+		err = autostart.Disable()
+	}
+	if err != nil {
+		a.autoStart = autostart.Enabled()
+		a.showDialog("设置开机自启失败", err.Error())
+		a.win.Invalidate()
+		return
+	}
+	a.autoStart = on
+	a.toast("开机自启已" + boolOnOff(on) + "。")
+	a.win.Invalidate()
 }
 
 // updateStatusText 是「关于」页更新区的状态文案。

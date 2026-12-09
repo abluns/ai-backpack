@@ -18,6 +18,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 - **保留份数**：本地与云端共用同一个份数（1 / 3 / 5 / 10 份，默认 3），备份成功后两侧各清理更旧的快照；不可达的一侧不受影响。
 - **恢复**：备份页顶部以四格概览展示最近备份 / 恢复时间与本地 / 云端快照数；列表合并展示本地与云端快照，图标标识所在位置；下载、写回都有进度，可随时取消；云端快照会缓存到本地，二次恢复不再重复下载。
 - **自动更新**：可在 GitHub / GitCode 之间切换更新源（默认 GitHub），支持同版本新构建提示；GitHub 下载会在 5 秒内检测连通性与速度，不通或低于 100KB/s 时自动回退到 ghfast.top / gh-proxy.com 镜像（仅 GitHub release 附件，GitCode 不受影响）；下载后校验 SHA256，通过后由辅助进程覆盖 exe 并重启。
+- **开机自启**：「关于」页可开启，登录 Windows 后自动运行；开关写入当前用户的注册表 Run 键，无需管理员权限，关闭即删除条目。
 
 ## WebDAV 地址
 
@@ -96,6 +97,7 @@ python build.py --check      # 只做检查与测试，不产出二进制
 main.go                    界面、路由与各页面状态机
 icon.go                    图标嵌入与品牌图渲染
 internal/appservice        界面与备份/恢复/WebDAV 之间的服务层
+internal/autostart         注册表开机自启的读写
 internal/backup            备份规则、收集、清单与快照打包
 internal/restore           快照解包与文件级合并恢复
 internal/crypto            快照 AES-256-GCM 加解密
@@ -104,7 +106,6 @@ internal/webdav            WebDAV 客户端（进度、超时、证书校验开�
 internal/update            GitHub / GitCode 版本检查、下载校验与覆盖重启
 internal/config            配置读写与下拉选项归一
 assets/                    图标母版与 ICO
-tools/make_icon.py         图标生成脚本
 tests/                     单元测试
 build.py                   六步构建脚本
 ```
