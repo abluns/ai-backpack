@@ -81,7 +81,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 ```powershell
 python build.py              # 版本号取自 main.go 的 appVersion
-python build.py 1.0.0        # 指定版本号
+python build.py 1.0.1        # 指定版本号
 python build.py --fix        # 先 gofmt / goimports 再构建
 python build.py --skip-tests # 跳过单元测试
 python build.py --check      # 只做检查与测试，不产出二进制

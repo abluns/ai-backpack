@@ -7,7 +7,7 @@ package config
 
 // AppVersion 是当前版本号，发布构建由 build.py 用 -X 注入覆盖。
 // 必须保持 var：Go 链接器只能改写变量，不能改写常量。
-var AppVersion = "1.0.0"
+var AppVersion = "1.0.1"
 
 // 应用身份。build.py 从本文件读取 AppName/DisplayName。
 const (
