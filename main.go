@@ -717,28 +717,6 @@ func (a *app) formCard(c *ui.Context) {
 				ui.TextInput(c, &a.cfg.EncryptionKey).FillWidth().Password().Placeholder("留空则不加密")
 				fieldHint(c, "只保存在本机；换机恢复时需要填写同一密钥。")
 			})
-			ui.Field(c, "云端上传", func() {
-				enabled := !a.cfg.Remote.UploadDisabled
-				configured := a.remoteConfigured()
-				// 未配置 WebDAV 时显示为“未启用”：避免看似已开启却无法操作。
-				if !configured {
-					enabled = false
-				}
-				// Disabled 态按框架语义不会触发 Changed；这里再用 configured 兜底，
-				// 保证未配置 WebDAV 时绝不会改写已保存的开关值。
-				if ui.Switch(c, &enabled).Disabled(!configured).Changed() && configured {
-					a.cfg.Remote.UploadDisabled = !enabled
-					a.persistConfig("云端上传设置")
-				}
-				switch {
-				case !configured:
-					fieldHint(c, "未启用：填写完整的服务器地址、账户和密码后才能开启。")
-				case enabled:
-					fieldHint(c, "备份时自动上传云端；本地快照始终保留。")
-				default:
-					fieldHint(c, "已关闭：备份只保存本地，之后可在快照列表里上传到云端。")
-				}
-			})
 			ui.Field(c, "保留份数", func() {
 				if ui.Select(c, &a.keepLabel, keepOptions).Width(160).Changed() {
 					a.cfg.KeepSnapshots = config.ParseKeep(a.keepLabel)
@@ -1161,7 +1139,7 @@ func (a *app) sourcesPage(c *ui.Context) {
 
 // remotePage 是「WebDAV 设置」页。
 func (a *app) remotePage(c *ui.Context) {
-	a.pageHeader(c, "WebDAV 设置", "云端备份可选，本地快照始终保留")
+	a.pageHeader(c, "WebDAV 设置", "云端备份可选，本地快照始终保留；上传开关在「设置」页")
 	a.formCard(c)
 }
 
@@ -1258,7 +1236,7 @@ func (a *app) aboutPage(c *ui.Context) {
 		})
 		ui.Column(c).Fill().Gap(6).Children(func() {
 			stepRow(c, 1, "在「备份内容」里勾选要备份的配置，点「立即备份」保存本地快照。")
-			stepRow(c, 2, "需要异地备份时，在「WebDAV 设置」里填写网盘地址与账号并开启云端上传。")
+			stepRow(c, 2, "需要异地备份时，在「WebDAV 设置」里填写网盘地址与账号，再到「设置」里开启云端上传。")
 			stepRow(c, 3, "之后可在快照列表把仅本地的快照上传到云端；恢复时在同一页选择一份。")
 		})
 	})
@@ -1320,11 +1298,12 @@ func (a *app) showFromTray() {
 	a.win.Invalidate()
 }
 
-// settingsPage 设置页：开机自启、自动备份与窗口关闭行为。
+// settingsPage 设置页：开机自启、自动备份、云端上传、快照目录与窗口关闭行为。
 func (a *app) settingsPage(c *ui.Context) {
-	a.pageHeader(c, "设置", "开机自启、自动备份、快照目录与窗口关闭行为")
+	a.pageHeader(c, "设置", "开机自启、自动备份、云端上传、快照目录与窗口关闭行为")
 	a.autoStartCard(c)
 	a.autoBackupCard(c)
+	a.cloudUploadCard(c)
 	a.localDirCard(c)
 	a.closeCard(c)
 }
@@ -1379,6 +1358,47 @@ func (a *app) autoBackupCard(c *ui.Context) {
 			if ui.Select(c, &a.autoHours, autoHourOptions).Width(160).
 				Disabled(!a.cfg.AutoBackup).Changed() {
 				a.persistAuto()
+			}
+		})
+	})
+}
+
+// cloudUploadCard 是云端上传开关。它是备份行为偏好，放在设置页；
+// WebDAV 连接信息仍留在「WebDAV 设置」页。未配置时置灰并给出配置入口，
+// 避免开关看似可用却无法生效。
+func (a *app) cloudUploadCard(c *ui.Context) {
+	t := c.Theme()
+	configured := a.remoteConfigured()
+	card(c, func() {
+		enabled := configured && !a.cfg.Remote.UploadDisabled
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			settingHead(c, iconCloud, "云端上传",
+				"备份时自动上传到 WebDAV；本地快照始终保留")
+			// Disabled 态按框架语义不会触发 Changed；这里再用 configured 兜底，
+			// 保证未配置 WebDAV 时绝不会改写已保存的开关值。
+			if ui.Switch(c, &enabled).Disabled(!configured).Changed() && configured {
+				a.cfg.Remote.UploadDisabled = !enabled
+				if a.persistConfig("云端上传设置") {
+					a.toast("云端上传已" + boolOnOff(enabled) + "。")
+				}
+			}
+		})
+		ui.Divider(c)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			state := "已开启：备份时自动上传云端。"
+			switch {
+			case !configured:
+				state = "未启用：填写完整的服务器地址、账户和密码后才能开启。"
+			case a.cfg.Remote.UploadDisabled:
+				state = "已关闭：备份只保存本地，之后可在快照列表里上传到云端。"
+			}
+			color := t.TextMuted
+			if !configured {
+				color = t.Warning
+			}
+			ui.Text(c, state).FontSize(t.FontSize - 2).TextColor(color).Grow(1).MinWidth(0)
+			if !configured {
+				ui.Button(c, "配置 WebDAV").OnClick(func() { a.router.Push("/remote") })
 			}
 		})
 	})
