@@ -1,7 +1,6 @@
 package tests
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
@@ -13,11 +12,7 @@ import (
 // 本测试锁住该契约：若改动 AppVersion/AppName/DisplayName 的声明形式，
 // 必须同步 build.py 的正则，否则构建脚本会 fail-fast 中断。
 func TestBuildScriptContract(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "internal", "config", "consts.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(data)
+	text := readRepoSrc(t, filepath.Join("internal", "config", "consts.go"))
 
 	cases := []struct {
 		name    string

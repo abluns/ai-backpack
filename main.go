@@ -1,4 +1,4 @@
-// AI 背包 —— MyGo native UI 版。
+// AI背包 —— MyGo native UI 版。
 // 界面状态只在主线程读写；后台任务的结果一律经 win.Update 回传主线程。
 package main
 
@@ -33,8 +33,10 @@ const (
 
 	// 窗口初始尺寸与最小尺寸，均为 DIP（与系统缩放无关的逻辑像素）。
 	// 高缩放下同一块屏幕的工作区更小，创建窗口前按工作区收敛，见 initialWindowSizes。
+	// 工作区比最小尺寸还小时继续收敛到工作区，保证窗口仍能放进屏幕；
+	// 640 是常见屏幕下的目标值，600 高的弹框加标题栏仍放得下。
 	windowWidth     = 980
-	windowHeight    = 800
+	windowHeight    = 720
 	windowMinWidth  = 840
 	windowMinHeight = 640
 
@@ -60,35 +62,48 @@ const (
 	autoBackupCheckInterval = time.Minute
 )
 
+// windowSizes 是一次窗口布局所需的四个尺寸，均为 DIP。
+type windowSizes struct {
+	width, height       int
+	minWidth, minHeight int
+}
+
 // initialWindowSizes 按主显示器可用工作区收敛初始窗口尺寸与最小尺寸（DIP）。
 // MyGo 的窗口尺寸以 DIP 计，系统缩放越高，同一块屏幕的工作区 DIP 越小：
-// 1080p@150% 约 1280×672、2K@175% 约 1463×775，都放不下默认的 980×800。
+// 1080p@150% 约 1280×672，放不下默认的 980×720。
 // 窗口居中后标题栏会顶出屏幕，最小化/最大化/关闭按钮和底部内容随之不可见。
 // 最小尺寸同步收敛，保证用户还能把窗口缩到当前屏幕放得下。
-func initialWindowSizes() (width, height, minWidth, minHeight int) {
+func initialWindowSizes() windowSizes {
 	work := mygo.Screen.PrimaryDisplay().WorkArea
-	if work.Width <= 0 || work.Height <= 0 {
-		return windowWidth, windowHeight, windowMinWidth, windowMinHeight
+	if !validWorkArea(work) {
+		return windowSizes{
+			width:     windowWidth,
+			height:    windowHeight,
+			minWidth:  windowMinWidth,
+			minHeight: windowMinHeight,
+		}
 	}
-	return fitWindowDimension(windowWidth, windowMinWidth, work.Width),
-		fitWindowDimension(windowHeight, windowMinHeight, work.Height),
-		fitMinimumDimension(windowMinWidth, work.Width),
-		fitMinimumDimension(windowMinHeight, work.Height)
+	return windowSizes{
+		width:     fitWindowDimension(windowWidth, windowMinWidth, work.Width),
+		height:    fitWindowDimension(windowHeight, windowMinHeight, work.Height),
+		minWidth:  min(windowMinWidth, work.Width),
+		minHeight: min(windowMinHeight, work.Height),
+	}
+}
+
+// validWorkArea 判断显示器工作区是否可用；拿不到显示器信息时是零值。
+func validWorkArea(work mygo.Rectangle) bool {
+	return work.Width > 0 && work.Height > 0
 }
 
 // fitWindowDimension 把期望边长收进工作区（DIP），两侧各预留 windowEdgeMargin；
 // 边距会把最小尺寸挤没时退让为占满整条边，否则最小尺寸反而会把窗口困在屏幕外。
-func fitWindowDimension(want, minimum, available int) int {
+func fitWindowDimension(want, minForMargin, available int) int {
 	limit := available - windowEdgeMargin*2
-	if limit < minimum {
+	if limit < minForMargin {
 		limit = available
 	}
 	return min(want, limit)
-}
-
-// fitMinimumDimension 让最小边长不超过工作区，保证窗口能缩到当前屏幕放得下。
-func fitMinimumDimension(minimum, available int) int {
-	return min(minimum, available)
 }
 
 // fitBoundsToWorkArea 把窗口矩形整个移入工作区内（均为 DIP）。
@@ -102,34 +117,42 @@ func fitBoundsToWorkArea(r, work mygo.Rectangle) mygo.Rectangle {
 // 窗口超出工作区时，把窗口整个收回屏幕内。同一块屏幕上用户自己拖动或调整大小
 // 不干预，最大化、最小化和全屏交给系统处理。
 func (a *app) syncWindowToDisplay() {
-	if a.fittingBounds || a.win == nil || a.win.IsMinimized() || a.win.IsMaximized() || a.win.IsFullScreen() {
+	if a.win == nil || a.win.IsMinimized() ||
+		a.win.IsMaximized() || a.win.IsFullScreen() {
 		return
 	}
 	bounds := a.win.Bounds()
 	display := mygo.Screen.DisplayMatching(bounds)
 	work := display.WorkArea
-	if work.Width <= 0 || work.Height <= 0 {
+	if !validWorkArea(work) {
 		return
 	}
 	// 最小尺寸跟着当前显示器走，保证窗口能缩到新屏放得下。
-	minWidth, minHeight := fitMinimumDimension(windowMinWidth, work.Width), fitMinimumDimension(windowMinHeight, work.Height)
-	if minWidth != a.winMinWidth || minHeight != a.winMinHeight {
-		a.win.SetMinimumSize(minWidth, minHeight)
-		a.winMinWidth, a.winMinHeight = minWidth, minHeight
+	minSize := mygo.Size{
+		Width:  min(windowMinWidth, work.Width),
+		Height: min(windowMinHeight, work.Height),
+	}
+	if minSize != a.winMinSize {
+		a.win.SetMinimumSize(minSize.Width, minSize.Height)
+		a.winMinSize = minSize
 	}
 	// 同一块屏幕上的移动不改变工作区，换屏或工作区变化才重排尺寸。
 	if display.ID == a.winDisplayID && work == a.winWorkArea {
 		return
 	}
+	// 先记下显示器与工作区再 SetBounds：SetBounds 触发的 OnMove 再进来时，
+	// 会因两者未变直接返回，不需要额外的重入标志。
 	a.winDisplayID, a.winWorkArea = display.ID, work
-	width, height := min(bounds.Width, work.Width), min(bounds.Height, work.Height)
-	fitted := fitBoundsToWorkArea(mygo.Rectangle{X: bounds.X, Y: bounds.Y, Width: width, Height: height}, work)
+	fitted := fitBoundsToWorkArea(mygo.Rectangle{
+		X:      bounds.X,
+		Y:      bounds.Y,
+		Width:  min(bounds.Width, work.Width),
+		Height: min(bounds.Height, work.Height),
+	}, work)
 	if fitted == bounds {
 		return
 	}
-	a.fittingBounds = true
 	a.win.SetBounds(fitted)
-	a.fittingBounds = false
 }
 
 // presets 服务商预设 → WebDAV 地址。选中即填充，仍可手工修改。
@@ -223,10 +246,9 @@ type app struct {
 	quitting bool // App.Quit 的退出序列进行中，窗口 close 须放行
 
 	// 窗口所在显示器与最小尺寸的状态，跨屏和缩放变化时用于判断是否需要重排。
-	winDisplayID              int64
-	winWorkArea               mygo.Rectangle
-	winMinWidth, winMinHeight int
-	fittingBounds             bool // SetBounds 引发的移动事件再次进入收敛逻辑时短路
+	winDisplayID int64
+	winWorkArea  mygo.Rectangle
+	winMinSize   mygo.Size
 
 	sources   []appservice.SourceSelectionInfo // 本机检测到的备份来源
 	selection map[string]bool                  // part ID -> 是否纳入
@@ -337,6 +359,10 @@ func main() {
 		os.Exit(update.RunApplyHelper(os.Args[1:]))
 	}
 
+	// 单实例身份固定为 AppName，不随 exe 文件名变化：
+	// MyGo 默认用可执行文件名做锁标识，复制或改名后的副本会被当成另一个软件。
+	mygo.App.SetName(config.AppName)
+
 	// 单实例：已有一个实例在跑时，新进程把命令行与工作目录转给它后直接退出；
 	// 第一个实例在 OnSecondInstance 里把主窗口调到前台。
 	if !mygo.App.RequestSingleInstanceLock() {
@@ -373,18 +399,18 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		// 初始尺寸按主显示器工作区收敛，避免高缩放下标题栏和内容跑出屏幕。
-		width, height, minWidth, minHeight := initialWindowSizes()
+		sizes := initialWindowSizes()
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     config.DisplayName,
-			Width:     width,
-			Height:    height,
-			MinWidth:  minWidth,
-			MinHeight: minHeight,
+			Width:     sizes.width,
+			Height:    sizes.height,
+			MinWidth:  sizes.minWidth,
+			MinHeight: sizes.minHeight,
 			Content:   ui.View(a.view),
 		})
 		// 初始尺寸按主显示器工作区收敛后，记录窗口所在显示器与最小尺寸。
-		a.winMinWidth, a.winMinHeight = minWidth, minHeight
-		if d := mygo.Screen.PrimaryDisplay(); d.WorkArea.Width > 0 {
+		a.winMinSize = mygo.Size{Width: sizes.minWidth, Height: sizes.minHeight}
+		if d := mygo.Screen.PrimaryDisplay(); validWorkArea(d.WorkArea) {
 			a.winDisplayID, a.winWorkArea = d.ID, d.WorkArea
 		}
 		// 运行中切换分辨率或缩放比例时，窗口尺寸按 DIP 保持，可能超出新工作区，
@@ -1385,6 +1411,10 @@ func (a *app) setUpTray() {
 // showFromTray 从托盘打开主窗口。Show 用 SW_SHOW 激活窗口，但对最小化的
 // 窗口不带还原语义，须先 Restore 才能从任务栏缩起状态回到前台。
 func (a *app) showFromTray() {
+	// 启动完成前收到第二条实例消息时窗口还没创建；等 WhenReady 建好后自会显示。
+	if a.win == nil {
+		return
+	}
 	if a.win.IsMinimized() {
 		a.win.Restore()
 	}

@@ -1,6 +1,6 @@
 <img src="assets/logo.png" width="96" alt="应用图标">
 
-# AI 背包
+# AI背包
 
 把本机 AI 编程工具（IDE / CLI）的配置、技能与记忆打包成本地快照，可选再上传到你自己的 WebDAV 网盘；换机或重装时可一键恢复。
 
@@ -21,7 +21,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 - **恢复**：备份页顶部以四格概览展示最近备份 / 恢复时间与本地 / 云端快照数；列表合并展示本地与云端快照，图标标识所在位置；下载、写回都有进度，可随时取消；云端快照会缓存到本地，二次恢复不再重复下载。
 - **自动更新**：可在 GitHub / GitCode 之间切换更新源（默认 GitHub），只比较版本号、同版本不重复提示；GitHub 下载会在 5 秒内检测连通性与速度，不通或低于 100KB/s 时自动回退到 ghfast.top / gh-proxy.com 镜像（仅 GitHub release 附件，GitCode 不受影响）；下载后校验 SHA256，通过后由辅助进程覆盖 exe 并重启。
 - **托盘图标**：启动后常驻通知栏，左键打开主窗口；右键菜单提供仪表盘、立即备份、开机启动、设置与退出程序。
-- **单实例**：同时只能运行一个软件；再次双击 exe 不会开出第二个进程，而是把已运行的主窗口调到前台。
+- **单实例**：无论原地双击、复制副本还是把 exe 改名，都只运行一个实例；后启动的进程会把已运行的主窗口调到前台后退出。
 - **开机自启**：「设置」页或托盘菜单可开启，登录 Windows 后自动运行（写入当前用户的 Run 键，无需管理员权限；任务管理器里禁用后，软件内的状态会如实显示为关闭）。
 - **关闭到托盘**：「设置」页可切换点关闭按钮时是最小化到托盘还是退出程序，默认退出程序。
 
@@ -83,7 +83,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 ```powershell
 python build.py              # 版本号取自 internal/config 的 AppVersion
-python build.py 1.0.3        # 指定版本号
+python build.py 1.0.6        # 指定版本号
 python build.py --fix        # 先 gofmt / goimports 再构建
 python build.py --skip-tests # 跳过单元测试
 python build.py --check      # 只做检查与测试，不产出二进制
