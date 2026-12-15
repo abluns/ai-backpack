@@ -23,13 +23,6 @@ type Entry struct {
 	SHA256 string `json:"sha256"`
 }
 
-// Link 是清单记录的一条链接（Windows 上多为目录 junction），恢复时按目标重建。
-// 链接内容不进快照：目标本身已经在白名单里，重建链接即可恢复原状。
-type Link struct {
-	Path   string `json:"path"`   // 链接在快照内的位置，与 Entry.Path 同一映射规则
-	Target string `json:"target"` // 目标相对主目录的路径（斜杠分隔），必须位于主目录之内
-}
-
 // Manifest 是快照元数据。
 type Manifest struct {
 	Version   int      `json:"version"`
@@ -37,7 +30,6 @@ type Manifest struct {
 	Home      string   `json:"home"`
 	Hostname  string   `json:"hostname,omitempty"`  // 生成此快照的设备名（旧快照可能没有）
 	Selection []string `json:"selection,omitempty"` // 打包时勾选的备份子项（part ID，全量时为空）
-	Links     []Link   `json:"links,omitempty"`     // 恢复时需要重建的链接
 	Entries   []Entry  `json:"entries"`
 }
 
@@ -74,19 +66,15 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	return m, nil
 }
 
-// Fingerprint 把条目与链接压成一个指纹，用于判断两次备份的内容是否一致。
+// Fingerprint 把条目压成一个指纹，用于判断两次备份的内容是否一致。
 // 条目顺序可能因 extras 先写入而不同，先排序再算，保证可比。
-func Fingerprint(entries []Entry, links []Link) string {
-	pairs := make([]string, 0, len(entries)+len(links))
+func Fingerprint(entries []Entry) string {
+	pairs := make([]string, 0, len(entries))
 	for _, e := range entries {
 		if e.Path == "manifest.json" {
 			continue
 		}
 		pairs = append(pairs, e.Path+"\x00"+e.SHA256)
-	}
-	// 链接的变化同样会改变恢复结果，一并计入指纹。
-	for _, l := range links {
-		pairs = append(pairs, "link\x00"+l.Path+"\x00"+l.Target)
 	}
 	sort.Strings(pairs)
 	h := sha256.New()
@@ -127,16 +115,6 @@ func splitPath(p string) []string {
 
 func joinPath(parts []string) string {
 	return strings.Join(parts, "/")
-}
-
-// InsideDir 报告 path 是否位于根目录 dir 之内。收集链接与恢复重建链接共用同一判据，
-// 确保快照记录的目标与恢复时接受的目标范围一致。
-func InsideDir(dir, path string) bool {
-	rel, err := filepath.Rel(dir, path)
-	if err != nil {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 // snapBases 把快照路径首段映射为主目录下的目录（斜杠分隔）。

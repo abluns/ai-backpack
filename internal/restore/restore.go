@@ -16,6 +16,7 @@ import (
 	"github.com/abluns/ai-backpack/internal/backup"
 	"github.com/abluns/ai-backpack/internal/ccswitch"
 	"github.com/abluns/ai-backpack/internal/crypto"
+	"github.com/abluns/ai-backpack/internal/toolmode"
 )
 
 // ErrCancelled 表示恢复被用户取消。返回的 Result 仍包含取消前已完成的计数。
@@ -33,10 +34,9 @@ type Result struct {
 	Failed       int
 	MergedFiles  int // 做了键级合并的文件数（MCP 等）
 	MergedItems  int // 合并进已有文件的条目数（MCP 服务器个数）
-	LinksCreated int // 按清单重建的链接数
-	LinksSkipped int // 本机已存在或目标缺失而未建的链接数
 	Errors       []string
 	SkillsBackup string
+	RestoreHint  string // 恢复完成后的操作提示（按当前技能管理模式）
 }
 
 // OpenSnapshot 读取快照字节：自动识别加密并解密，返回 zip 内容。
@@ -54,10 +54,21 @@ func OpenSnapshot(data []byte, key string) ([]byte, error) {
 	return data, nil
 }
 
-// Restore 把 zip 内容按清单写回 home 目录。
+// Restore 把 zip 内容按清单写回 home 目录，默认按通用模式恢复。
 // onProgress 在每处理完一个条目后回调 (done, total)，可为 nil。
 // ctx 取消后在下一个条目开始前停止，已写入的文件不回滚，返回 ErrCancelled 与部分结果。
 func Restore(ctx context.Context, zipData []byte, home string, onProgress func(done, total int)) (*Result, error) {
+	return RestoreWithMode(ctx, zipData, home, toolmode.ModeNone, onProgress)
+}
+
+// RestoreWithMode 按技能管理模式把快照写回 home 目录。
+// 不再重建目录链接；Magpie 模式跳过旧快照中的 agents/skills 与 cc-switch 技能及配置表。
+func RestoreWithMode(ctx context.Context, zipData []byte, home string, mode toolmode.Mode,
+	onProgress func(done, total int)) (*Result, error) {
+	mode = toolmode.Normalize(mode)
+	if mode == toolmode.ModeConflict {
+		return nil, toolmode.ErrConflict
+	}
 	reader, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
 	if err != nil {
 		return nil, err
@@ -72,18 +83,39 @@ func Restore(ctx context.Context, zipData []byte, home string, onProgress func(d
 		return nil, err
 	}
 
-	result := &Result{}
+	result := &Result{RestoreHint: mode.RestoreHint()}
 	if ctx.Err() != nil {
 		return result, ErrCancelled
 	}
 
+	// 过滤待恢复条目：不含 manifest.json 本身；配置表导出文件由 ccswitch.Import 写回。
+	// 旧快照 manifest 里的 links 字段会被忽略，任何目录链接都不再重建。
+	entries := make([]backup.Entry, 0, len(manifest.Entries))
+	for _, e := range manifest.Entries {
+		if e.Path == "manifest.json" {
+			continue
+		}
+		if e.Path == ccswitchTablesEntry {
+			if !mode.UsesCCSwitch() {
+				result.Skipped++
+			}
+			continue
+		}
+		if mode.SkipsRestorePath(e.Path) {
+			result.Skipped++
+			continue
+		}
+		entries = append(entries, e)
+	}
+
 	// 安全网：快照含 skills 且本机已有 skills 目录时，覆盖前先整体备份原目录。
-	// 备份失败则中止整个恢复，绝不覆盖本机数据。
+	// 备份失败则中止整个恢复，绝不覆盖本机数据。Magpie 模式不恢复 agents/skills，
+	// 过滤后自然没有技能条目，不会触发备份或覆盖。
 	skillsDir := filepath.Join(home, ".agents", "skills")
 	_, statErr := os.Stat(skillsDir)
 	if statErr == nil {
 		hasSkills := false
-		for _, e := range manifest.Entries {
+		for _, e := range entries {
 			if isSkillPath(e.Path) {
 				hasSkills = true
 				break
@@ -101,15 +133,6 @@ func Restore(ctx context.Context, zipData []byte, home string, onProgress func(d
 		}
 	}
 
-	// 待恢复条目不含 manifest.json 本身与 CC Switch 配置表导出文件（后者由
-	// 下面的 ccswitch.Import 处理），进度分母与实际处理数一致。
-	entries := make([]backup.Entry, 0, len(manifest.Entries))
-	for _, e := range manifest.Entries {
-		if e.Path == "manifest.json" || e.Path == ccswitchTablesEntry {
-			continue
-		}
-		entries = append(entries, e)
-	}
 	for i, entry := range entries {
 		if ctx.Err() != nil {
 			return result, ErrCancelled
@@ -127,61 +150,18 @@ func Restore(ctx context.Context, zipData []byte, home string, onProgress func(d
 		return result, ErrCancelled
 	}
 
-	// CC Switch 配置表写回。
-	if data, err := readEntry(reader, ccswitchTablesEntry); err == nil {
-		dbPath := filepath.Join(home, ".cc-switch", "cc-switch.db")
-		if err := ccswitch.Import(dbPath, data); err != nil {
-			result.Failed++
-			result.Errors = append(result.Errors, fmt.Sprintf("cc-switch.db: %v", err))
-		}
-	}
-
-	// 文件写完后重建链接：`.claude/skills` 这类目录靠链接共享同一份技能真身。
-	for _, l := range manifest.Links {
-		if ctx.Err() != nil {
-			return result, ErrCancelled
-		}
-		if err := applyLink(home, l, result); err != nil {
-			result.Failed++
-			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", l.Path, err))
+	// CC Switch 配置表写回；不处理 CC Switch 数据的模式（Magpie）跳过。
+	if mode.UsesCCSwitch() {
+		if data, err := readEntry(reader, ccswitchTablesEntry); err == nil {
+			dbPath := filepath.Join(home, ".cc-switch", "cc-switch.db")
+			if err := ccswitch.Import(dbPath, data); err != nil {
+				result.Failed++
+				result.Errors = append(result.Errors, fmt.Sprintf("cc-switch.db: %v", err))
+			}
 		}
 	}
 
 	return result, nil
-}
-
-// applyLink 按清单重建一条链接。本机已有同名条目时保持不动（本机优先）；
-// 目标未恢复（未勾选对应子项）时跳过，不建悬挂链接。
-func applyLink(home string, l backup.Link, result *Result) error {
-	link, ok := backup.LocalPath(home, l.Path)
-	if !ok {
-		return fmt.Errorf("链接路径越界")
-	}
-	if _, err := os.Lstat(link); err == nil {
-		result.LinksSkipped++
-		return nil
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	target := filepath.Join(home, filepath.FromSlash(l.Target))
-	// 清单可能来自明文 WebDAV，目标同样要防越界，不能指向主目录之外。
-	if !backup.InsideDir(home, target) {
-		return fmt.Errorf("链接目标越界")
-	}
-	info, err := os.Stat(target)
-	if err != nil {
-		result.LinksSkipped++
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
-		return err
-	}
-	// 以目标实际类型为准，清单里的 Dir 只作为提示。
-	if err := makeLink(link, target, info.IsDir()); err != nil {
-		return err
-	}
-	result.LinksCreated++
-	return nil
 }
 
 func applyEntry(reader *zip.Reader, entry backup.Entry, home string, result *Result) error {

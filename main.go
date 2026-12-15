@@ -23,6 +23,7 @@ import (
 	"github.com/abluns/ai-backpack/internal/appservice"
 	"github.com/abluns/ai-backpack/internal/config"
 	"github.com/abluns/ai-backpack/internal/restore"
+	"github.com/abluns/ai-backpack/internal/toolmode"
 	"github.com/abluns/ai-backpack/internal/update"
 )
 
@@ -238,9 +239,13 @@ type app struct {
 	cfg      *config.Config // 输入控件直接绑定其字段
 	password string         // 不回显已保存的密码；留空表示沿用
 
+	// mode 是按本机 CC Switch / Magpie 安装检测结果映射后的备份恢复模式。
+	mode toolmode.Mode
+
 	autoStart bool // 开机自启开关，真实状态由 MyGo 官方 Run 键实现维护
 
 	tray          *mygo.Tray     // 通知栏图标
+	trayBackup    *mygo.MenuItem // 托盘菜单里的立即备份项，用于冲突时禁用
 	trayAutoStart *mygo.MenuItem // 托盘菜单里的开机启动项，用于同步勾选状态
 
 	quitting bool // App.Quit 的退出序列进行中，窗口 close 须放行
@@ -429,6 +434,7 @@ func main() {
 			}
 		})
 		a.autoStart = mygo.App.OpenAtLogin()
+		a.detectToolMode()
 		a.setUpTray()
 		a.loadSources()
 		a.refreshLocal()
@@ -556,6 +562,92 @@ func card(c *ui.Context, fn func()) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().Gap(10).Padding(12, 16, 16, 16).Radius(t.Radius+2).
 		Background(t.Background).Border(1, t.Border).Children(fn)
+}
+
+// toolModeCard 展示当前技能管理方式与安装检测结果，并提供“重新检测”入口。
+// 同时安装 CC Switch 与 Magpie 时在这里提示冲突并要求卸载其一。
+func (a *app) toolModeCard(c *ui.Context) {
+	t := c.Theme()
+	color := t.Accent
+	switch a.mode {
+	case toolmode.ModeConflict:
+		color = t.Danger
+	case toolmode.ModeNone:
+		color = t.TextMuted
+	}
+	card(c, func() {
+		ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(8).Children(func() {
+				accentBar(c)
+				ui.Text(c, "技能管理方式").Bold()
+			})
+			statusBadge(c, a.mode.Label(), color)
+			ui.Button(c, "重新检测").Disabled(a.busy).OnClick(a.refreshToolMode)
+		})
+		switch a.mode {
+		case toolmode.ModeConflict:
+			noticePanel(c, toolmode.ConflictMessage(), t.Danger)
+		case toolmode.ModeCCSwitch:
+			ui.Text(c, "按 CC Switch 方式备份与恢复；技能软链接由 CC Switch 界面同步/修复生成。恢复后请打开 CC Switch 点击一次同步/修复链接。").
+				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+		case toolmode.ModeMagpie:
+			ui.Text(c, "按 Magpie 方式备份与恢复：不收集/恢复 agents 与 CC Switch 来源；技能软链接由 Magpie 同步生成。恢复后请在 Magpie 中触发一次技能同步。").
+				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+		default:
+			ui.Text(c, "未检测到 CC Switch 或 Magpie，按通用规则备份与恢复。").
+				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+		}
+	})
+}
+
+// detectToolMode 读取本机安装检测并映射为当前模式，同时同步托盘备份入口的禁用状态。
+// 须在主线程调用。
+func (a *app) detectToolMode() {
+	mode, _ := toolmode.DetectMode()
+	a.mode = mode
+	if a.trayBackup != nil {
+		a.trayBackup.SetEnabled(!a.conflictActive())
+	}
+}
+
+// conflictActive 报告当前是否处于双装冲突状态。
+func (a *app) conflictActive() bool {
+	return a.mode == toolmode.ModeConflict
+}
+
+// blockConflict 在冲突状态弹出提示并返回 true，用于拦截备份/恢复入口。
+func (a *app) blockConflict() bool {
+	if !a.conflictActive() {
+		return false
+	}
+	a.showDialog("检测到安装冲突", toolmode.ConflictMessage())
+	a.win.Invalidate()
+	return true
+}
+
+// syncModeAfterConflict 在备份或恢复返回冲突错误时同步界面模式与来源，
+// 让用户无需重启即可看到冲突提示和“重新检测”入口。
+func (a *app) syncModeAfterConflict(err error) {
+	if !errors.Is(err, toolmode.ErrConflict) {
+		return
+	}
+	a.detectToolMode()
+	a.loadSources()
+}
+
+// refreshToolMode 重新检测本机安装状态并刷新备份来源。
+func (a *app) refreshToolMode() {
+	if a.busy {
+		return
+	}
+	a.detectToolMode()
+	a.loadSources()
+	if a.mode == toolmode.ModeConflict {
+		a.toast("检测到安装冲突，请卸载其中一个后重新检测。")
+	} else {
+		a.toast("已切换为 " + a.mode.Label() + "。")
+	}
+	a.win.Invalidate()
 }
 
 // accentBar 是卡片标题左侧的主题色竖条。
@@ -779,8 +871,16 @@ func (a *app) persistConfig(source string) bool {
 }
 
 // persistSelection 把当前选择写入配置并立即落盘，避免上传时遗漏。
+// 只更新当前可见子项，保留被模式隐藏来源（如 Magpie 模式的 agents/ccswitch）的选择。
 func (a *app) persistSelection() {
-	a.cfg.Sources = a.selection
+	merged := make(map[string]bool, len(a.cfg.Sources)+len(a.selection))
+	for part, on := range a.cfg.Sources {
+		merged[part] = on
+	}
+	for part, on := range a.selection {
+		merged[part] = on
+	}
+	a.cfg.Sources = merged
 	a.persistConfig("备份内容选择")
 }
 
@@ -874,6 +974,7 @@ func (a *app) formCard(c *ui.Context) {
 func (a *app) overviewPage(c *ui.Context) {
 	t := c.Theme()
 	a.pageHeader(c, "概览", "本机 AI 配置的备份状态")
+	a.toolModeCard(c)
 
 	configured := a.remoteConfigured()
 	title, desc := a.overviewStatus(configured)
@@ -894,7 +995,7 @@ func (a *app) overviewPage(c *ui.Context) {
 		})
 		ui.Divider(c)
 		ui.Row(c).Gap(8).Children(func() {
-			ui.PrimaryButton(c, "立即备份").Disabled(a.busy).OnClick(a.runBackup)
+			ui.PrimaryButton(c, "立即备份").Disabled(a.busy || a.conflictActive()).OnClick(a.runBackup)
 			ui.Button(c, "查看快照").OnClick(func() { a.router.Push("/backup") })
 			if !configured {
 				ui.Button(c, "配置 WebDAV（可选）").OnClick(func() { a.router.Push("/remote") })
@@ -1159,6 +1260,7 @@ func sourceChip(c *ui.Context, name string) {
 // 自动备份策略在「设置」页配置，本页只负责手动生成与恢复。
 func (a *app) backupPage(c *ui.Context) {
 	a.pageHeader(c, "备份与恢复", "生成新快照、恢复历史版本")
+	a.toolModeCard(c)
 
 	a.backupStatsCard(c)
 	a.snapshotsCard(c)
@@ -1224,7 +1326,7 @@ func (a *app) snapshotsCard(c *ui.Context) {
 					OnClick(a.runUploadAll)
 			}
 			ui.Button(c, "刷新").Disabled(a.remoteLoading || a.remoteTargetChanged()).OnClick(a.refreshSnapshots)
-			ui.PrimaryButton(c, "立即备份").Disabled(a.busy).OnClick(a.runBackup)
+			ui.PrimaryButton(c, "立即备份").Disabled(a.busy || a.conflictActive()).OnClick(a.runBackup)
 		})
 		ui.Divider(c)
 
@@ -1254,6 +1356,7 @@ func (a *app) snapshotsCard(c *ui.Context) {
 // sourcesPage 是「备份内容」页。
 func (a *app) sourcesPage(c *ui.Context) {
 	a.pageHeader(c, "备份内容", "选择快照里要包含哪些工具与 IDE 配置")
+	a.toolModeCard(c)
 	a.sourcesCard(c)
 }
 
@@ -1279,7 +1382,7 @@ func (a *app) aboutPage(c *ui.Context) {
 		})
 		ui.Divider(c)
 
-		// 更新源、版本与项目信息用 MyGo 的 Form：标签自动对齐成 macOS 设置风格。
+		// 更新源、版本与项目信息用 MyGo 的 Form：标签自动对齐成系统设置风格。
 		ui.Form(c, func() {
 			ui.Field(c, "更新源", func() {
 				// 包一层 Row：Form 的内容列默认横向拉伸，分段控件跟着拉满会很怪。
@@ -1382,6 +1485,13 @@ func (a *app) setUpTray() {
 		return
 	}
 	a.tray = tray
+	a.trayBackup = &mygo.MenuItem{
+		Label: "立即备份", Disabled: a.conflictActive(),
+		Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showFromTray()
+			a.runBackup()
+		},
+	}
 	a.trayAutoStart = &mygo.MenuItem{
 		Label: "开机启动", Type: mygo.MenuItemCheckbox, Checked: a.autoStart,
 		Click: func(it *mygo.MenuItem, _ *mygo.Window) { a.setAutoStart(it.Checked) },
@@ -1391,10 +1501,7 @@ func (a *app) setUpTray() {
 			a.showFromTray()
 			a.router.Push("/overview")
 		}},
-		{Label: "立即备份", Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.showFromTray()
-			a.runBackup()
-		}},
+		a.trayBackup,
 		a.trayAutoStart,
 		{Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.showFromTray()
@@ -1775,7 +1882,7 @@ func (a *app) snapshotRowView(c *ui.Context, r snapshotRow) {
 				a.runUploadOne(r.name)
 			}
 		}
-		if ui.Button(c, "恢复").Disabled(a.busy).Clicked() {
+		if ui.Button(c, "恢复").Disabled(a.busy || a.conflictActive()).Clicked() {
 			a.beginRestore(r.name, !r.hasLocal)
 		}
 		dangerButton(c, "删除", a.busy, func() {
@@ -1991,6 +2098,9 @@ func formatCreatedAt(s string) string {
 // 远端快照下载的数据缓存到 pendingData，确认后直接恢复，避免二次下载。
 // 下载阶段也可取消，取消后不再弹确认框。
 func (a *app) beginRestore(name string, remote bool) {
+	if a.blockConflict() {
+		return
+	}
 	if a.busy || a.updateDlgOpen {
 		if a.updateDlgOpen {
 			a.toast("更新进行中，暂不能恢复。")
@@ -2172,7 +2282,12 @@ func (a *app) autoBackupLoop() {
 		}
 		msg, warnings, err := a.doBackup(context.Background())
 		a.win.Update(func() {
+			// 双装冲突由服务层拦截，静默跳过并同步界面；卸载其一后下一轮自动恢复。
 			if err != nil {
+				if errors.Is(err, toolmode.ErrConflict) {
+					a.syncModeAfterConflict(err)
+					return
+				}
 				a.showDialog("自动备份失败", err.Error())
 			} else {
 				a.toastWarn("自动备份完成："+msg, warnings)
@@ -2203,7 +2318,7 @@ func (a *app) doBackup(ctx context.Context) (string, []string, error) {
 	}
 	msg := fmt.Sprintf("%s（%d 个文件，%s）", res.Filename, res.Files, res.Size)
 	outcome, uploadWarn := uploadOutcome(res)
-	return msg + "，" + outcome, append(res.Warnings, uploadWarn...), nil
+	return msg + "，" + outcome, uploadWarn, nil
 }
 
 // uploadOutcome 归纳一次备份在上传侧的结局：已上传云端 / 上传失败但本地已保存 / 仅保存本地。
@@ -2332,6 +2447,7 @@ func (a *app) runRestore(op func(ctx context.Context, onProgress func(done, tota
 			case errors.Is(err, restore.ErrCancelled):
 				a.showDialog("恢复已取消", msg+"\n\n已写入的文件不会回滚，当前配置可能不完整，建议重新执行一次完整恢复。")
 			case err != nil:
+				a.syncModeAfterConflict(err)
 				a.showDialog("恢复失败", err.Error()+"\n\n可稍后重新执行一次完整恢复。")
 			default:
 				a.showDialog("恢复完成", msg)
@@ -2973,11 +3089,9 @@ func (a *app) restoreConfirmView(c *ui.Context) {
 			ui.Divider(c)
 			ui.Text(c, "恢复规则").Bold()
 			ui.Form(c, func() {
-				restoreRule(c, "技能（agents/skills）", "内容不同也覆盖；覆盖前先整体备份原目录")
-				restoreRule(c, "MCP 配置", "只补入本机没有的服务器；同名服务器保留本机设置")
-				restoreRule(c, "其他配置文件", "只补入缺失的文件；同名且已存在的一律不动")
-				restoreRule(c, "目录链接", "本机没有同名条目时按清单重建，已存在则不动")
-				restoreRule(c, "CC Switch 配置表", "按主键合并写回数据库，不删除其他数据")
+				for _, rule := range a.mode.RestoreRules() {
+					restoreRule(c, rule.Subject, rule.Detail)
+				}
 			})
 			ui.Row(c).Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
 				if ui.Button(c, "取消").Clicked() {
@@ -3021,11 +3135,11 @@ func (a *app) startRestoreConfirmed(name string, fromRemote bool, data []byte) {
 		if res.MergedItems > 0 {
 			msg += fmt.Sprintf("；合并 MCP %d 个（%d 个文件）", res.MergedItems, res.MergedFiles)
 		}
-		if res.LinksCreated > 0 {
-			msg += fmt.Sprintf("；重建目录链接 %d 个", res.LinksCreated)
-		}
 		if res.SkillsBackup != "" {
 			msg += "；skills 已先备份到 " + res.SkillsBackup
+		}
+		if res.RestoreHint != "" {
+			msg += "。" + res.RestoreHint
 		}
 		if errors.Is(err, restore.ErrCancelled) {
 			return msg, err
@@ -3168,6 +3282,12 @@ func (a *app) afterBackupReload() {
 		a.cfg.AutoBackup = form.AutoBackup
 		a.cfg.AutoBackupHours = form.AutoBackupHours
 	}
+	// 操作期间若安装状态发生变化，同步界面模式与来源，避免继续按旧模式展示。
+	previousMode := a.mode
+	a.detectToolMode()
+	if a.mode != previousMode {
+		a.loadSources()
+	}
 	a.refreshSnapshotDir(a.cfg)
 	a.refreshLocal()
 	a.win.Invalidate()
@@ -3213,6 +3333,9 @@ func testRemoteConnection(cfg *config.Config) (string, bool) {
 
 func (a *app) runBackup() {
 	if a.busy {
+		return
+	}
+	if a.blockConflict() {
 		return
 	}
 	a.startBackup()
@@ -3262,6 +3385,7 @@ func (a *app) startBackup() {
 			case errors.Is(err, context.Canceled):
 				a.toast("已取消备份。")
 			case err != nil:
+				a.syncModeAfterConflict(err)
 				a.showDialog("备份失败", err.Error())
 			case res != nil && res.Skipped:
 				msg, warn := skipOutcome(res)
@@ -3269,7 +3393,7 @@ func (a *app) startBackup() {
 			case res != nil:
 				msg := fmt.Sprintf("%s（%d 个文件，%s）", res.Filename, res.Files, res.Size)
 				outcome, uploadWarn := uploadOutcome(res)
-				a.toastWarn(msg+"，"+outcome, append(res.Warnings, uploadWarn...))
+				a.toastWarn(msg+"，"+outcome, uploadWarn)
 			}
 			a.afterBackupReload()
 			if err == nil {
@@ -3317,7 +3441,7 @@ func (a *app) applyPasswordToCfg() {
 
 // loadSources 检测本机备份来源并初始化选择状态。须在主线程调用。
 func (a *app) loadSources() {
-	infos, err := a.svc.DiscoverSources()
+	infos, err := a.svc.DiscoverSourcesForMode(a.mode)
 	if err != nil {
 		a.showDialog("检测备份目录失败", err.Error())
 		a.win.Invalidate()
@@ -3364,8 +3488,12 @@ func (a *app) toast(msg string) {
 	a.pendingToastDetail = ""
 }
 
-// toastWarn 显示带说明的轻提示：标题是结论，说明补充细节（如未记录的链接）。
+// toastWarn 显示带说明的轻提示：标题是结论，说明补充细节（如上传失败原因）。
 func (a *app) toastWarn(msg string, warnings []string) {
+	if len(warnings) == 0 {
+		a.toast(msg)
+		return
+	}
 	a.pendingToast = msg
 	a.pendingToastDetail = strings.Join(warnings, "\n")
 }

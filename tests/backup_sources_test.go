@@ -292,28 +292,15 @@ func TestSSHDirectory(t *testing.T) {
 func TestFingerprintStable(t *testing.T) {
 	a := []backup.Entry{{Path: "a", SHA256: "1"}, {Path: "b", SHA256: "2"}}
 	b := []backup.Entry{{Path: "b", SHA256: "2"}, {Path: "a", SHA256: "1"}}
-	if backup.Fingerprint(a, nil) != backup.Fingerprint(b, nil) {
+	if backup.Fingerprint(a) != backup.Fingerprint(b) {
 		t.Fatal("顺序不同应得到相同指纹")
 	}
 	c := []backup.Entry{{Path: "a", SHA256: "1"}, {Path: "b", SHA256: "3"}}
-	if backup.Fingerprint(a, nil) == backup.Fingerprint(c, nil) {
+	if backup.Fingerprint(a) == backup.Fingerprint(c) {
 		t.Fatal("内容变化应改变指纹")
 	}
-	if backup.Fingerprint(a, nil) != backup.Fingerprint(append(a, backup.Entry{Path: "manifest.json", SHA256: "x"}), nil) {
+	if backup.Fingerprint(a) != backup.Fingerprint(append(a, backup.Entry{Path: "manifest.json", SHA256: "x"})) {
 		t.Fatal("manifest.json 不应参与指纹")
-	}
-}
-
-// 链接变化也要改变指纹：链接目标不同意味着恢复结果不同。
-func TestFingerprintIncludesLinks(t *testing.T) {
-	entries := []backup.Entry{{Path: "a", SHA256: "1"}}
-	one := []backup.Link{{Path: "claude/skills/x", Target: ".agents/skills/x"}}
-	two := []backup.Link{{Path: "claude/skills/x", Target: ".agents/skills/y"}}
-	if backup.Fingerprint(entries, one) == backup.Fingerprint(entries, two) {
-		t.Fatal("链接目标变化应改变指纹")
-	}
-	if backup.Fingerprint(entries, nil) == backup.Fingerprint(entries, one) {
-		t.Fatal("新增链接应改变指纹")
 	}
 }
 
@@ -322,36 +309,42 @@ func TestFingerprintIncludesLinks(t *testing.T) {
 func TestMagpieSource(t *testing.T) {
 	home := t.TempDir()
 	for rel, body := range map[string]string{
-		".config/magpie/providers.json":                 `{"providers":[]}`,
-		".config/magpie/settings.json":                  `{"theme":"system"}`,
-		".config/magpie/profiles.json":                  `{}`,
-		".config/magpie/caller-keys.json":               `[]`,
-		".config/magpie/account-groups.json":            `[]`,
-		".config/magpie/library.json":                   `{"mcp":[]}`,
-		".config/magpie/library/instructions.md":        "# instructions\n",
-		".config/magpie/library/plugin-native.json":     `{}`,
-		".config/magpie/library/skills/ui/SKILL.md":     "# skill\n",
-		".config/magpie/library/skills/ui/Cargo.lock":   "version = 4\n",
-		".config/magpie/library/skills/ui/Gemfile":      "source 'https://rubygems.org'\n",
-		".config/magpie/library/skills/ui/Gemfile.lock": "GEM\n",
-		".config/magpie/memory/index.json":              `{"memories":[]}`,
-		".config/magpie/memory/m_cf39b0f3a448.md":       "# memory\n",
-		".config/magpie/memory/meta.json":               `{}`,
-		".config/magpie/plugins.json":                   `{"plugins":[]}`,
-		".config/magpie/plugins.yml":                    "preset: all\n",
-		".config/magpie/plugin-auth.json":               `{}`,
-		".config/magpie/logins.json":                    `[]`,
-		".config/magpie/sync.json":                      `{"url":"https://dav.example.com"}`,
-		".config/magpie/autobackup.json":                `{"hours":6}`,
+		".config/magpie/providers.json":                                  `{"providers":[]}`,
+		".config/magpie/settings.json":                                   `{"theme":"system"}`,
+		".config/magpie/profiles.json":                                   `{}`,
+		".config/magpie/caller-keys.json":                                `[]`,
+		".config/magpie/account-groups.json":                             `[]`,
+		".config/magpie/library.json":                                    `{"mcp":[]}`,
+		".config/magpie/library/instructions.md":                         "# instructions\n",
+		".config/magpie/library/plugin-native.json":                      `{}`,
+		".config/magpie/library/skills/ui/SKILL.md":                      "# skill\n",
+		".config/magpie/library/skills/ui/plugins/nested.txt":            "nested plugins\n",
+		".config/magpie/library/plugins/wiki/.claude-plugin/plugin.json": `{"name":"wiki"}`,
+		".config/magpie/library/plugins/wiki/skills/read/SKILL.md":       "# read\n",
+		".config/magpie/library/skills/ui/Cargo.lock":                    "version = 4\n",
+		".config/magpie/library/skills/ui/Gemfile":                       "source 'https://rubygems.org'\n",
+		".config/magpie/library/skills/ui/Gemfile.lock":                  "GEM\n",
+		".config/magpie/memory/index.json":                               `{"memories":[]}`,
+		".config/magpie/memory/m_cf39b0f3a448.md":                        "# memory\n",
+		".config/magpie/memory/meta.json":                                `{}`,
+		".config/magpie/plugins.json":                                    `{"plugins":[]}`,
+		".config/magpie/plugins.yml":                                     "preset: all\n",
+		".config/magpie/plugin-auth.json":                                `{}`,
+		".config/magpie/logins.json":                                     `[]`,
+		".config/magpie/sync.json":                                       `{"url":"https://dav.example.com"}`,
+		".config/magpie/autobackup.json":                                 `{"hours":6}`,
 		// 以下都位于目录规则内，用于验证遍历时的排除逻辑。
-		".config/magpie/library/plugin-native.json.lock":           "",
-		".config/magpie/memory/meta.json.lock":                     "",
-		".config/magpie/memory/meta.json.bak":                      `{}`,
-		".config/magpie/library/usage.jsonl":                       "{}\n",
-		".config/magpie/library/cache/index.json":                  `{}`,
-		".config/magpie/library/sessions/s.json":                   `{}`,
-		".config/magpie/library/backups/old.json":                  `{}`,
-		".config/magpie/library/plugins/node_modules/pkg/index.js": "module.exports = 1\n",
+		".config/magpie/library/plugin-native.json.lock":             "",
+		".config/magpie/memory/meta.json.lock":                       "",
+		".config/magpie/memory/meta.json.bak":                        `{}`,
+		".config/magpie/library/usage.jsonl":                         "{}\n",
+		".config/magpie/library/cache/index.json":                    `{}`,
+		".config/magpie/library/sessions/s.json":                     `{}`,
+		".config/magpie/library/backups/old.json":                    `{}`,
+		".config/magpie/library/plugins/node_modules/pkg/index.js":   "module.exports = 1\n",
+		".config/magpie/library/.downloads/magpie-skill-1/SKILL.md":  "# cached\n",
+		".config/magpie/library/.installing/magpie-skill-2/SKILL.md": "# staging\n",
+		".config/magpie/mcp-hub-servers.json":                        `{}`,
 	} {
 		writeFile(t, home, rel, body)
 	}
@@ -366,30 +359,32 @@ func TestMagpieSource(t *testing.T) {
 	}
 
 	want := map[string]string{
-		"magpie/providers.json":                 ".config/magpie/providers.json",
-		"magpie/settings.json":                  ".config/magpie/settings.json",
-		"magpie/profiles.json":                  ".config/magpie/profiles.json",
-		"magpie/caller-keys.json":               ".config/magpie/caller-keys.json",
-		"magpie/account-groups.json":            ".config/magpie/account-groups.json",
-		"magpie/library.json":                   ".config/magpie/library.json",
-		"magpie/library/instructions.md":        ".config/magpie/library/instructions.md",
-		"magpie/library/plugin-native.json":     ".config/magpie/library/plugin-native.json",
-		"magpie/library/skills/ui/SKILL.md":     ".config/magpie/library/skills/ui/SKILL.md",
-		"magpie/library/skills/ui/Cargo.lock":   ".config/magpie/library/skills/ui/Cargo.lock",
-		"magpie/library/skills/ui/Gemfile.lock": ".config/magpie/library/skills/ui/Gemfile.lock",
-		"magpie/memory/index.json":              ".config/magpie/memory/index.json",
-		"magpie/memory/m_cf39b0f3a448.md":       ".config/magpie/memory/m_cf39b0f3a448.md",
-		"magpie/memory/meta.json":               ".config/magpie/memory/meta.json",
-		"magpie/plugins.json":                   ".config/magpie/plugins.json",
-		"magpie/plugins.yml":                    ".config/magpie/plugins.yml",
-		"magpie/plugin-auth.json":               ".config/magpie/plugin-auth.json",
-		"magpie/logins.json":                    ".config/magpie/logins.json",
-		"magpie/sync.json":                      ".config/magpie/sync.json",
-		"magpie/autobackup.json":                ".config/magpie/autobackup.json",
+		"magpie/providers.json":                                  ".config/magpie/providers.json",
+		"magpie/settings.json":                                   ".config/magpie/settings.json",
+		"magpie/profiles.json":                                   ".config/magpie/profiles.json",
+		"magpie/caller-keys.json":                                ".config/magpie/caller-keys.json",
+		"magpie/account-groups.json":                             ".config/magpie/account-groups.json",
+		"magpie/library.json":                                    ".config/magpie/library.json",
+		"magpie/library/instructions.md":                         ".config/magpie/library/instructions.md",
+		"magpie/library/skills/ui/SKILL.md":                      ".config/magpie/library/skills/ui/SKILL.md",
+		"magpie/library/plugins/wiki/.claude-plugin/plugin.json": ".config/magpie/library/plugins/wiki/.claude-plugin/plugin.json",
+		"magpie/library/plugins/wiki/skills/read/SKILL.md":       ".config/magpie/library/plugins/wiki/skills/read/SKILL.md",
+		"magpie/library/skills/ui/Cargo.lock":                    ".config/magpie/library/skills/ui/Cargo.lock",
+		"magpie/library/skills/ui/Gemfile.lock":                  ".config/magpie/library/skills/ui/Gemfile.lock",
+		"magpie/memory/index.json":                               ".config/magpie/memory/index.json",
+		"magpie/memory/m_cf39b0f3a448.md":                        ".config/magpie/memory/m_cf39b0f3a448.md",
+		"magpie/memory/meta.json":                                ".config/magpie/memory/meta.json",
+		"magpie/plugins.json":                                    ".config/magpie/plugins.json",
+		"magpie/plugins.yml":                                     ".config/magpie/plugins.yml",
+		"magpie/plugin-auth.json":                                ".config/magpie/plugin-auth.json",
+		"magpie/logins.json":                                     ".config/magpie/logins.json",
+		"magpie/sync.json":                                       ".config/magpie/sync.json",
+		"magpie/autobackup.json":                                 ".config/magpie/autobackup.json",
 	}
 	assertSnapsRoundTrip(t, home, got, want)
 
 	for _, snap := range []string{
+		"magpie/library/plugin-native.json",
 		"magpie/library/plugin-native.json.lock",
 		"magpie/memory/meta.json.lock",
 		"magpie/memory/meta.json.bak",
@@ -398,6 +393,10 @@ func TestMagpieSource(t *testing.T) {
 		"magpie/library/sessions/s.json",
 		"magpie/library/backups/old.json",
 		"magpie/library/plugins/node_modules/pkg/index.js",
+		"magpie/library/skills/ui/plugins/nested.txt",
+		"magpie/library/.downloads/magpie-skill-1/SKILL.md",
+		"magpie/library/.installing/magpie-skill-2/SKILL.md",
+		"magpie/mcp-hub-servers.json",
 	} {
 		if got[snap] {
 			t.Errorf("不应备份 %s", snap)
@@ -462,6 +461,89 @@ func TestMagpieSource(t *testing.T) {
 	}
 	if !filteredSnaps["magpie/settings.json"] || !filteredSnaps["magpie/profiles.json"] {
 		t.Error("取消供应商与密钥后，设置与配置档应保留")
+	}
+}
+
+// TestReadmeSourceOrder 确认 README 备份来源表与界面来源顺序一致。
+func TestReadmeSourceOrder(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(data), "\n")
+	start := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "| 来源 | 备份内容 |" {
+			start = i + 2
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatal("README 缺少备份来源表")
+	}
+	var rows []string
+	for _, line := range lines[start:] {
+		if !strings.HasPrefix(strings.TrimSpace(line), "|") {
+			break
+		}
+		parts := strings.Split(line, "|")
+		if len(parts) < 2 {
+			break
+		}
+		rows = append(rows, strings.TrimSpace(parts[1]))
+	}
+	infos := backup.DiscoverSources(t.TempDir())
+	if len(rows) != len(infos) {
+		t.Fatalf("README 来源表 %d 行，期望 %d 行", len(rows), len(infos))
+	}
+	for i, info := range infos {
+		want := strings.ReplaceAll(strings.ReplaceAll(info.Title, " (", "（"), ")", "）")
+		got := strings.ReplaceAll(rows[i], "`", "")
+		if !strings.HasPrefix(got, want) {
+			t.Errorf("README 来源表第 %d 行 = %q，期望以 %q 开头", i+1, rows[i], want)
+		}
+	}
+}
+
+// TestMagpieRuntimeExclusionsScopedToLibrary 确认 Magpie 资源库缓存排除不会误伤其他来源。
+func TestMagpieRuntimeExclusionsScopedToLibrary(t *testing.T) {
+	home := t.TempDir()
+	writeFile(t, home, ".claude/skills/demo/.downloads/keep.md", "keep download\n")
+	writeFile(t, home, ".claude/skills/demo/plugin-native.json", `{}`)
+
+	files, err := backup.Collect(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range files {
+		got[f.Snap] = true
+	}
+	for _, snap := range []string{
+		"claude/skills/demo/.downloads/keep.md",
+		"claude/skills/demo/plugin-native.json",
+	} {
+		if !got[snap] {
+			t.Errorf("Magpie 专用排除不应跳过其他来源的 %s", snap)
+		}
+	}
+}
+
+// TestSourceOrder 确认高频且多子项的来源排在前面，Magpie 不落在列表末尾。
+func TestSourceOrder(t *testing.T) {
+	infos := backup.DiscoverSources(t.TempDir())
+	want := []string{
+		"claude", "codex", "opencode", "magpie", "ccswitch", "agents", "workbuddy",
+		"qoder", "hermes", "zcode", "omp", "gemini", "grok", "copilot", "codebuddy",
+		"claudedesktop", "vscode", "agy", "pi", "dsh", "openclaw", "misc", "ssh",
+	}
+	if len(infos) != len(want) {
+		t.Fatalf("来源数 = %d，期望 %d", len(infos), len(want))
+	}
+	for i, id := range want {
+		if infos[i].ID != id {
+			t.Errorf("来源第 %d 位 = %s，期望 %s", i+1, infos[i].ID, id)
+		}
 	}
 }
 

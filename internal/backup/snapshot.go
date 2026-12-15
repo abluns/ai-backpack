@@ -8,12 +8,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/abluns/ai-backpack/internal/config"
 	"github.com/abluns/ai-backpack/internal/crypto"
+	"github.com/abluns/ai-backpack/internal/toolmode"
 )
 
 // Snapshot 是打包结果。
@@ -24,8 +23,6 @@ type Snapshot struct {
 	Size     int64
 	// Fingerprint 是全部条目的内容指纹，用于判断"和上次相比有没有变化"。
 	Fingerprint string
-	// Warnings 是备份时值得告知用户、但不影响成功的信息（如目标在主目录外的链接）。
-	Warnings []string
 }
 
 // ExtraFile 是不在用户主目录、但需要放进快照的文件。
@@ -41,9 +38,20 @@ func Build(home, key string, extras []ExtraFile) (*Snapshot, error) {
 	return BuildSelected(home, key, nil, extras)
 }
 
+// BuildWithMode 按技能管理模式全量构建快照。
+func BuildWithMode(home, key string, extras []ExtraFile, mode toolmode.Mode) (*Snapshot, error) {
+	return BuildSelectedWithMode(home, key, nil, extras, mode)
+}
+
 // BuildSelected 同 Build，但按 selection（part ID -> 是否纳入）过滤备份子项。
 func BuildSelected(home, key string, selection map[string]bool, extras []ExtraFile) (*Snapshot, error) {
-	collected, err := CollectSelected(home, selection)
+	return BuildSelectedWithMode(home, key, selection, extras, toolmode.ModeNone)
+}
+
+// BuildSelectedWithMode 按技能管理模式与子项选择构建快照。
+func BuildSelectedWithMode(home, key string, selection map[string]bool, extras []ExtraFile, mode toolmode.Mode) (*Snapshot, error) {
+	mode = toolmode.Normalize(mode)
+	collected, err := CollectSelectedWithMode(home, selection, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -55,8 +63,7 @@ func BuildSelected(home, key string, selection map[string]bool, extras []ExtraFi
 		CreatedAt: time.Now().Format(time.RFC3339),
 		Home:      "%USERPROFILE%",
 		Hostname:  hostname,
-		Selection: selectionParts(selection),
-		Links:     collected.Links,
+		Selection: selectionParts(selection, mode),
 		Entries:   make([]Entry, 0, len(files)),
 	}
 
@@ -168,19 +175,8 @@ func BuildSelected(home, key string, selection map[string]bool, extras []ExtraFi
 		Filename:    fmt.Sprintf("%s%s%s", config.SnapshotPrefix, time.Now().Format(config.StampLayout), ext),
 		Files:       len(files) + len(extras),
 		Size:        total,
-		Fingerprint: Fingerprint(manifest.Entries, manifest.Links),
-		Warnings:    linkWarnings(collected.IgnoredLinks),
+		Fingerprint: Fingerprint(manifest.Entries),
 	}, nil
-}
-
-// linkWarnings 汇总未能记录的链接：目标在主目录之外，换机后无法自动重建。
-func linkWarnings(paths []string) []string {
-	if len(paths) == 0 {
-		return nil
-	}
-	sort.Strings(paths)
-	return []string{fmt.Sprintf("%d 个链接的目标不在主目录内，未记录（换机后需手动重建）：%s",
-		len(paths), strings.Join(paths, "、"))}
 }
 
 // transformFor 返回某快照路径在写入前需要做的内容过滤；nil 表示原样写入。

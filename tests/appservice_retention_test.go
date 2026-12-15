@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -37,11 +36,7 @@ func TestShouldSkipBackup(t *testing.T) {
 }
 
 // 本地清理时删除失败不消耗配额：删不掉的旧快照被跳过后改删下一份，仍收敛到 keep 份。
-// 仅在 Windows 验证：Linux 上目录属主总能 unlink，构造不出删除失败。
 func TestPruneLocalToKeepSkipsUndeletable(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("仅在 Windows 上能通过持有句柄构造删除失败")
-	}
 	prepareHome(t)
 	dir := filepath.Join(t.TempDir(), "snapshots")
 	if err := os.MkdirAll(dir, 0o700); err != nil {

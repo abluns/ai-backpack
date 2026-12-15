@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,30 +143,23 @@ func makeJunctionHome(t *testing.T) (home, link string) {
 	return home, link
 }
 
-// 收集时把 junction 记成链接条目：目标相对主目录。
-func TestCollectRecordsJunctionLink(t *testing.T) {
+// 收集时只忽略 junction 条目不读取其内容，不再把链接记入清单。
+func TestCollectSkipsJunctionEntry(t *testing.T) {
 	home, _ := makeJunctionHome(t)
 
 	res, err := backup.CollectSelected(home, nil)
 	if err != nil {
 		t.Fatalf("CollectSelected: %v", err)
 	}
-	var got *backup.Link
-	for i := range res.Links {
-		if res.Links[i].Path == "claude/skills/ask-matt" {
-			got = &res.Links[i]
+	for _, f := range res.Files {
+		if strings.HasPrefix(f.Snap, "claude/skills/ask-matt") {
+			t.Errorf("junction 不应被当作普通文件或链接收集: %s", f.Snap)
 		}
-	}
-	if got == nil {
-		t.Fatalf("未记录 junction: %+v", res.Links)
-	}
-	if got.Target != ".agents/skills/ask-matt" {
-		t.Errorf("目标 = %q，期望 .agents/skills/ask-matt", got.Target)
 	}
 }
 
-// 换机恢复：目标不存在时按清单重建 junction，内容可透过链接读到。
-func TestRestoreRebuildsJunction(t *testing.T) {
+// 恢复不再重建目录链接：快照里只恢复真实技能文件，不自动生成 .claude/skills 链接。
+func TestRestoreDoesNotRebuildLinks(t *testing.T) {
 	src, _ := makeJunctionHome(t)
 
 	snap, err := backup.Build(src, "", nil)
@@ -181,24 +175,21 @@ func TestRestoreRebuildsJunction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	if res.LinksCreated != 1 {
-		t.Fatalf("重建链接数 = %d，期望 1（错误: %v）", res.LinksCreated, res.Errors)
+	if res.Failed > 0 {
+		t.Fatalf("恢复失败: %v", res.Errors)
 	}
 	link := filepath.Join(dst, ".claude", "skills", "ask-matt")
-	target, err := os.Readlink(link)
-	if err != nil {
-		t.Fatalf("Readlink: %v", err)
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Errorf("恢复不应自动重建目录链接: %v", err)
 	}
-	if target != filepath.Join(dst, ".agents", "skills", "ask-matt") {
-		t.Errorf("链接目标 = %q，期望指向新主目录", target)
-	}
-	if data, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(data) != "skill" {
-		t.Errorf("透过链接读取失败: %q %v", data, err)
+	data, err := os.ReadFile(filepath.Join(dst, ".agents", "skills", "ask-matt", "SKILL.md"))
+	if err != nil || string(data) != "skill" {
+		t.Errorf("真实技能文件未恢复: %q %v", data, err)
 	}
 }
 
-// 本机已有同名条目时不重建链接，避免覆盖用户自己的目录。
-func TestRestoreKeepsExistingLink(t *testing.T) {
+// 本机已有同名条目时保持不动，避免覆盖用户自己的目录。
+func TestRestoreKeepsExistingLocalEntry(t *testing.T) {
 	src, _ := makeJunctionHome(t)
 
 	snap, err := backup.Build(src, "", nil)
@@ -223,8 +214,8 @@ func TestRestoreKeepsExistingLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	if res.LinksCreated != 0 || res.LinksSkipped != 1 {
-		t.Errorf("linksCreated=%d linksSkipped=%d，期望 0 / 1", res.LinksCreated, res.LinksSkipped)
+	if res.Failed > 0 {
+		t.Fatalf("恢复失败: %v", res.Errors)
 	}
 	if _, err := os.Lstat(existing); err != nil {
 		t.Fatalf("本机目录被破坏: %v", err)
@@ -350,14 +341,9 @@ func TestExcludedCachesAndState(t *testing.T) {
 	}
 }
 
-// 清单里的链接目标越界时拒绝重建，不写到主目录之外。
-func TestRestoreRejectsLinkOutsideHome(t *testing.T) {
+// 旧快照清单里的 links 字段会被忽略，越界目标不会创建任何链接。
+func TestRestoreIgnoresLegacyLinks(t *testing.T) {
 	home := t.TempDir()
-	// 手工构造一个目标指向主目录之外的清单。
-	outside := filepath.Join(t.TempDir(), "outside")
-	if err := os.MkdirAll(outside, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	snapDir := t.TempDir()
 	zipPath := filepath.Join(snapDir, "snap.zip")
 	f, err := os.Create(zipPath)
@@ -369,12 +355,12 @@ func TestRestoreRejectsLinkOutsideHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := backup.Manifest{
-		Version: backup.ManifestVersion,
-		Links:   []backup.Link{{Path: "claude/skills/evil", Target: "../../evil"}},
-		Entries: []backup.Entry{},
+	manifest := map[string]any{
+		"version": backup.ManifestVersion,
+		"links":   []map[string]string{{"path": "claude/skills/evil", "target": "../../evil"}},
+		"entries": []backup.Entry{},
 	}
-	data, err := backup.EncodeManifest(&manifest)
+	data, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,19 +382,16 @@ func TestRestoreRejectsLinkOutsideHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	if res.LinksCreated != 0 {
-		t.Errorf("越界链接不应被创建，linksCreated=%d", res.LinksCreated)
-	}
-	if res.Failed == 0 {
-		t.Error("越界链接应记为失败")
+	if res.Failed != 0 {
+		t.Errorf("旧 links 字段不应导致失败: %v", res.Errors)
 	}
 	if _, err := os.Lstat(filepath.Join(home, ".claude", "skills", "evil")); !os.IsNotExist(err) {
-		t.Errorf("越界链接被创建了: %v", err)
+		t.Errorf("不应创建旧快照链接: %v", err)
 	}
 }
 
-// 目标在主目录之外的链接不记录，但要作为警告暴露出来，避免静默丢失。
-func TestCollectWarnsOnLinkOutsideHome(t *testing.T) {
+// 目标在主目录之外的链接不再记录，也不会在快照里留下该链接条目。
+func TestCollectSkipsLinkOutsideHome(t *testing.T) {
 	home := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "elsewhere")
 	if err := os.MkdirAll(outside, 0o755); err != nil {
@@ -423,21 +406,20 @@ func TestCollectWarnsOnLinkOutsideHome(t *testing.T) {
 		t.Skipf("无法创建 junction: %v (%s)", err, out)
 	}
 
-	snap, err := backup.Build(home, "", nil)
+	files, err := backup.Collect(home)
 	if err != nil {
-		t.Fatalf("Build: %v", err)
+		t.Fatalf("Collect: %v", err)
 	}
-	if len(snap.Warnings) != 1 {
-		t.Fatalf("警告 = %v，期望 1 条", snap.Warnings)
-	}
-	if !strings.Contains(snap.Warnings[0], "claude/skills/outside") {
-		t.Errorf("警告未指明链接: %s", snap.Warnings[0])
+	for _, f := range files {
+		if strings.HasPrefix(f.Snap, "claude/skills/outside") {
+			t.Errorf("主目录外的链接条目不应进快照: %s", f.Snap)
+		}
 	}
 }
 
-// 白名单入口本身是指向主目录外的 junction 时，链接无法重建，
-// 必须跟随目标收集内容，不能让技能整目录静默丢失。
-func TestSkillsJunctionOutsideHomeStillBackedUp(t *testing.T) {
+// 白名单入口本身是指向主目录外的 junction 时，链接条目整体跳过：
+// 不跟随、不读取目标内容，也不记录链接。
+func TestSkillsJunctionOutsideHomeSkipped(t *testing.T) {
 	home := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "skills-real")
 	if err := os.MkdirAll(outside, 0o755); err != nil {
@@ -458,12 +440,10 @@ func TestSkillsJunctionOutsideHomeStillBackedUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
-	got := make(map[string]bool, len(files))
 	for _, f := range files {
-		got[f.Snap] = true
-	}
-	if !got["agents/skills/SKILL.md"] {
-		t.Errorf("主目录外的技能真身未备份，内容会丢失: %v", got)
+		if strings.HasPrefix(f.Snap, "agents/skills/") {
+			t.Errorf("指向主目录外的链接入口不应被跟随或收集: %s", f.Snap)
+		}
 	}
 }
 

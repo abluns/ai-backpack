@@ -16,6 +16,7 @@ import (
 	"github.com/abluns/ai-backpack/internal/ccswitch"
 	"github.com/abluns/ai-backpack/internal/config"
 	"github.com/abluns/ai-backpack/internal/restore"
+	"github.com/abluns/ai-backpack/internal/toolmode"
 	"github.com/abluns/ai-backpack/internal/webdav"
 )
 
@@ -73,7 +74,14 @@ type PartSelectionInfo struct {
 }
 
 // DiscoverSources 检测本机可备份的来源与子项，并结合当前配置的选中状态返回。
+// 检测按当前技能管理模式过滤来源（Magpie 模式不展示 agents 与 ccswitch）。
 func (a *App) DiscoverSources() ([]SourceSelectionInfo, error) {
+	mode, _ := toolmode.DetectMode()
+	return a.DiscoverSourcesForMode(mode)
+}
+
+// DiscoverSourcesForMode 按指定技能管理模式返回来源与子项选择状态。
+func (a *App) DiscoverSourcesForMode(mode toolmode.Mode) ([]SourceSelectionInfo, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -82,7 +90,7 @@ func (a *App) DiscoverSources() ([]SourceSelectionInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	infos := backup.DiscoverSources(home)
+	infos := backup.DiscoverSourcesWithMode(home, mode)
 	out := make([]SourceSelectionInfo, 0, len(infos))
 	for _, s := range infos {
 		si := SourceSelectionInfo{ID: s.ID, Title: s.Title, Desc: s.Desc, Found: s.Found, Parts: []PartSelectionInfo{}}
@@ -134,8 +142,6 @@ type BackupResult struct {
 	Uploaded bool `json:"uploaded,omitempty"`
 	// UploadErr 非空表示本地快照已保存，但上传云端失败；本地备份仍算成功。
 	UploadErr string `json:"uploadError,omitempty"`
-	// Warnings 是备份成功但值得告知的信息，例如目标在主目录外的链接未被记录。
-	Warnings []string `json:"warnings,omitempty"`
 }
 
 // ValidateRemote 校验 WebDAV 配置是否完整。
@@ -197,6 +203,10 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 			onStage(s)
 		}
 	}
+	mode, err := toolmode.DetectMode()
+	if err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -215,9 +225,9 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 	}
 
 	var extras []backup.ExtraFile
-	// CC Switch 的配置表同样受「备份内容」勾选控制，取消勾选时不导出、不上传。
+	// CC Switch 的配置表同样受「备份内容」勾选控制，取消勾选或 Magpie 模式下不导出。
 	dbPath := filepath.Join(home, ".cc-switch", "cc-switch.db")
-	if backup.Selected(cfg.Sources, "ccswitch.config") {
+	if mode.UsesCCSwitch() && backup.Selected(cfg.Sources, "ccswitch.config") {
 		if _, err := os.Stat(dbPath); err == nil {
 			data, err := ccswitch.Export(dbPath)
 			if err != nil {
@@ -227,7 +237,7 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 		}
 	}
 
-	snap, err := backup.BuildSelected(home, cfg.EncryptionKey, cfg.Sources, extras)
+	snap, err := backup.BuildSelectedWithMode(home, cfg.EncryptionKey, cfg.Sources, extras, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +261,6 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 				Size:     formatSize(int64(len(snap.Data))),
 				Local:    localPath,
 				Skipped:  true,
-				Warnings: snap.Warnings,
 			}
 			if UploadEnabled(cfg) {
 				client := NewClient(cfg)
@@ -305,7 +314,6 @@ func (a *App) BackupContext(ctx context.Context, cfgOverride *config.Config,
 		Files:    snap.Files,
 		Size:     formatSize(int64(len(snap.Data))),
 		Local:    local,
-		Warnings: snap.Warnings,
 	}
 	if !UploadEnabled(cfg) {
 		return res, nil
@@ -645,10 +653,9 @@ type RestoreResult struct {
 	Failed       int      `json:"failed"`
 	MergedFiles  int      `json:"mergedFiles"`
 	MergedItems  int      `json:"mergedItems"`
-	LinksCreated int      `json:"linksCreated"`
-	LinksSkipped int      `json:"linksSkipped"`
 	Errors       []string `json:"errors"`
 	SkillsBackup string   `json:"skillsBackup"`
+	RestoreHint  string   `json:"restoreHint,omitempty"`
 }
 
 // SnapshotInfo 是恢复确认界面显示的快照摘要（来自快照内的 manifest）。
@@ -684,6 +691,9 @@ func peekData(data []byte, key string) (*SnapshotInfo, error) {
 
 // PeekLocal 读取本地快照的摘要，不解包文件。
 func (a *App) PeekLocal(name string) (*SnapshotInfo, error) {
+	if _, err := toolmode.DetectMode(); err != nil {
+		return nil, err
+	}
 	cfg, dir, err := loadSnapshotDir()
 	if err != nil {
 		return nil, err
@@ -703,6 +713,9 @@ func (a *App) PeekLocal(name string) (*SnapshotInfo, error) {
 //
 // ctx 取消时中止下载；onDownload 回调 (已收字节, 总字节)，总字节未知时为 -1，可为 nil。
 func (a *App) PeekRemote(ctx context.Context, name string, onDownload func(done, total int64)) (*SnapshotInfo, []byte, error) {
+	if _, err := toolmode.DetectMode(); err != nil {
+		return nil, nil, err
+	}
 	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		return nil, nil, err
@@ -747,15 +760,23 @@ func (a *App) PeekRemote(ctx context.Context, name string, onDownload func(done,
 // RestoreFromData 从 PeekRemote 返回的快照数据执行恢复。
 // onProgress 在每处理完一个条目后回调 (done, total)，可为 nil。
 func (a *App) RestoreFromData(ctx context.Context, data []byte, onProgress func(done, total int)) (*RestoreResult, error) {
+	mode, err := toolmode.DetectMode()
+	if err != nil {
+		return nil, err
+	}
 	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		return nil, err
 	}
-	return a.applySnapshot(ctx, data, cfg.EncryptionKey, onProgress)
+	return a.applySnapshot(ctx, data, cfg.EncryptionKey, mode, onProgress)
 }
 
 // RestoreFromRemote 从远端下载指定快照并恢复。
 func (a *App) RestoreFromRemote(ctx context.Context, name string, onProgress func(done, total int)) (*RestoreResult, error) {
+	mode, err := toolmode.DetectMode()
+	if err != nil {
+		return nil, err
+	}
 	cfg, err := config.LoadOrCreate()
 	if err != nil {
 		return nil, err
@@ -766,11 +787,15 @@ func (a *App) RestoreFromRemote(ctx context.Context, name string, onProgress fun
 	if err != nil {
 		return nil, err
 	}
-	return a.applySnapshot(ctx, data, cfg.EncryptionKey, onProgress)
+	return a.applySnapshot(ctx, data, cfg.EncryptionKey, mode, onProgress)
 }
 
 // RestoreLocal 从本地快照恢复。
 func (a *App) RestoreLocal(ctx context.Context, name string, onProgress func(done, total int)) (*RestoreResult, error) {
+	mode, err := toolmode.DetectMode()
+	if err != nil {
+		return nil, err
+	}
 	cfg, dir, err := loadSnapshotDir()
 	if err != nil {
 		return nil, err
@@ -779,10 +804,10 @@ func (a *App) RestoreLocal(ctx context.Context, name string, onProgress func(don
 	if err != nil {
 		return nil, err
 	}
-	return a.applySnapshot(ctx, data, cfg.EncryptionKey, onProgress)
+	return a.applySnapshot(ctx, data, cfg.EncryptionKey, mode, onProgress)
 }
 
-func (a *App) applySnapshot(ctx context.Context, data []byte, key string, onProgress func(done, total int)) (*RestoreResult, error) {
+func (a *App) applySnapshot(ctx context.Context, data []byte, key string, mode toolmode.Mode, onProgress func(done, total int)) (*RestoreResult, error) {
 	plain, err := restore.OpenSnapshot(data, key)
 	if err != nil {
 		return nil, err
@@ -791,7 +816,7 @@ func (a *App) applySnapshot(ctx context.Context, data []byte, key string, onProg
 	if err != nil {
 		return nil, err
 	}
-	r, err := restore.Restore(ctx, plain, home, onProgress)
+	r, err := restore.RestoreWithMode(ctx, plain, home, mode, onProgress)
 	if err != nil && !errors.Is(err, restore.ErrCancelled) {
 		return nil, err
 	}
@@ -809,8 +834,8 @@ func (a *App) applySnapshot(ctx context.Context, data []byte, key string, onProg
 		Written: r.Written, Overwritten: r.Overwritten,
 		Skipped: r.Skipped, Failed: r.Failed,
 		MergedFiles: r.MergedFiles, MergedItems: r.MergedItems,
-		LinksCreated: r.LinksCreated, LinksSkipped: r.LinksSkipped,
 		Errors: r.Errors, SkillsBackup: r.SkillsBackup,
+		RestoreHint: r.RestoreHint,
 	}, err
 }
 

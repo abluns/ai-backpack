@@ -4,16 +4,23 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/abluns/ai-backpack/internal/toolmode"
 )
 
-// sourceRule 定义一条备份规则：来源相对主目录的路径、快照内路径，
-// 以及所属的备份子项（Part，见 sources.go）。目录规则一律递归遍历。
+// sourceRule 定义一条备份规则：来源相对主目录的路径、快照内路径、
+// 所属的备份子项（Part，见 sources.go），以及规则自带的目录/文件例外。
+// 目录规则一律递归遍历。
 type sourceRule struct {
-	src  string
-	dst  string
-	part string
+	src              string
+	dst              string
+	part             string
+	keepRootDirNames []string // 规则根目录直属子目录中，不受 excludedNames 排除的目录名
+	excludeDirNames  []string // 仅在该规则内额外跳过的目录名
+	excludeFileNames []string // 仅在该规则内额外跳过的文件名
 }
 
 // memoryNames 是白名单目录树下自动纳入的记忆类文件名。
@@ -402,7 +409,7 @@ var rules = []sourceRule{
 	{src: ".dsh/profiles", dst: "dsh/profiles", part: "dsh.config"},
 
 	// Magpie：~/.config/magpie/。只收配置、凭据与记忆；用量、额度、图标、
-	// 请求日志、自动备份文件与其他运行状态都不进快照。
+	// 请求日志、MCP 工具元数据缓存（mcp-hub-servers.json）、自动备份文件与其他运行状态都不进快照。
 	{src: magpieDir + "/providers.json", dst: "magpie/providers.json", part: partMagpieProviders},
 	{src: magpieDir + "/settings.json", dst: "magpie/settings.json", part: partMagpieSettings},
 	{src: magpieDir + "/profiles.json", dst: "magpie/profiles.json", part: partMagpieSettings},
@@ -410,8 +417,13 @@ var rules = []sourceRule{
 	{src: magpieDir + "/caller-keys.json", dst: "magpie/caller-keys.json", part: partMagpieKeys},
 	{src: magpieDir + "/account-groups.json", dst: "magpie/account-groups.json", part: partMagpieKeys},
 	{src: magpieDir + "/library.json", dst: "magpie/library.json", part: partMagpieLibrary},
-	// 资源库目录里有指令正文，将来新增 skills/ 也一并带走。
-	{src: magpieDir + "/library", dst: "magpie/library", part: partMagpieLibrary},
+	// 资源库目录里有指令正文、技能与用户导入的资源库插件；
+	// 顶层 plugins 是资源库内容，覆盖全局对 IDE 安装类 plugins 目录的排除；
+	// .downloads / .installing / plugin-native.json 是 Magpie 资源库的运行缓存与状态，不进备份。
+	{src: magpieDir + "/library", dst: "magpie/library", part: partMagpieLibrary,
+		keepRootDirNames: []string{"plugins"},
+		excludeDirNames:  []string{".downloads", ".installing"},
+		excludeFileNames: []string{"plugin-native.json"}},
 	// 记忆是所有 Agent 共用的事实与索引，官方备份同样携带。
 	{src: magpieDir + "/memory", dst: "magpie/memory", part: partMagpieMemory},
 	{src: magpieDir + "/plugins.json", dst: "magpie/plugins.json", part: partMagpiePlugins},
@@ -431,15 +443,12 @@ type CollectedFile struct {
 	Snap string
 }
 
-// CollectResult 是收集结果：待打包的文件、恢复时需要重建的链接，
-// 以及目标落在主目录之外、无法记录的链接（换机后需手动重建）。
+// CollectResult 是收集结果：待打包的文件。
 type CollectResult struct {
-	Files        []CollectedFile
-	Links        []Link
-	IgnoredLinks []string
+	Files []CollectedFile
 }
 
-// Collect 遍历白名单，返回所有存在文件与链接记录。排除项与未安装的 IDE 条目静默忽略。
+// Collect 遍历白名单，返回所有存在文件。排除项与未安装的 IDE 条目静默忽略。
 // 等价于 CollectSelected(home, nil)。
 func Collect(home string) ([]CollectedFile, error) {
 	res, err := CollectSelected(home, nil)
@@ -449,17 +458,36 @@ func Collect(home string) ([]CollectedFile, error) {
 	return res.Files, nil
 }
 
-// CollectSelected 按 selection（part ID -> 是否纳入）过滤白名单后收集文件与链接。
+// CollectWithMode 按技能管理模式遍历白名单收集文件。
+func CollectWithMode(home string, mode toolmode.Mode) ([]CollectedFile, error) {
+	res, err := CollectSelectedWithMode(home, nil, mode)
+	if err != nil {
+		return nil, err
+	}
+	return res.Files, nil
+}
+
+// CollectSelected 按 selection（part ID -> 是否纳入）过滤白名单后收集文件。
 // selection 为 nil 或缺 key 时该子项纳入；显式 false 才排除。
-// 链接内容不进快照，只记录目标，换机恢复时据此重建（见 Link）。
+// 默认按通用模式收集。
 func CollectSelected(home string, selection map[string]bool) (*CollectResult, error) {
+	return CollectSelectedWithMode(home, selection, toolmode.ModeNone)
+}
+
+// CollectSelectedWithMode 按技能管理模式收集文件并应用子项选择。
+// 链接、junction 等非常规条目一律跳过，不再记录或恢复。
+func CollectSelectedWithMode(home string, selection map[string]bool, mode toolmode.Mode) (*CollectResult, error) {
+	mode = toolmode.Normalize(mode)
+	if err := conflictError(mode); err != nil {
+		return nil, err
+	}
 	c := &collector{
 		home:      home,
 		selection: selection,
+		mode:      mode,
 		// 技能内的字体/图片体积最大，未勾选「技能资源」时跳过。
 		skipAssets: !Selected(selection, "agents.assets"),
 		seen:       make(map[string]bool),
-		seenLinks:  make(map[string]bool),
 	}
 	for _, collect := range []func() error{c.fromRules, c.memoryFallback, c.personalDirs} {
 		if err := collect(); err != nil {
@@ -467,19 +495,17 @@ func CollectSelected(home string, selection map[string]bool) (*CollectResult, er
 		}
 	}
 	sort.Slice(c.files, func(i, j int) bool { return c.files[i].Snap < c.files[j].Snap })
-	return &CollectResult{Files: c.files, Links: c.links, IgnoredLinks: c.ignored}, nil
+	return &CollectResult{Files: c.files}, nil
 }
 
-// collector 承载一次收集过程的共享状态：主目录、选择、去重集合与产出。
+// collector 承载一次收集过程的共享状态：主目录、选择、模式、去重集合与产出。
 type collector struct {
 	home       string
 	selection  map[string]bool
+	mode       toolmode.Mode
 	skipAssets bool
 	seen       map[string]bool
-	seenLinks  map[string]bool
 	files      []CollectedFile
-	links      []Link
-	ignored    []string
 }
 
 func (c *collector) addFile(abs, snap string) {
@@ -490,26 +516,12 @@ func (c *collector) addFile(abs, snap string) {
 	c.files = append(c.files, CollectedFile{Abs: abs, Snap: snap})
 }
 
-// addLink 记录一条链接。目标必须位于主目录内，否则换机后无法重建，只记入警告。
-// 读不到目标（非链接、权限不足）时静默跳过，这类条目不值得打断整次备份。
-func (c *collector) addLink(abs, snap string) {
-	if c.seenLinks[snap] {
-		return
+// conflictError 让直接调用收集器时也能拦截双装冲突，与界面和服务层保持一致。
+func conflictError(mode toolmode.Mode) error {
+	if toolmode.Normalize(mode) == toolmode.ModeConflict {
+		return toolmode.ErrConflict
 	}
-	target, err := os.Readlink(abs)
-	if err != nil {
-		return
-	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(abs), target)
-	}
-	rel, err := filepath.Rel(c.home, target)
-	if err != nil || !InsideDir(c.home, target) {
-		c.ignored = append(c.ignored, snap)
-		return
-	}
-	c.seenLinks[snap] = true
-	c.links = append(c.links, Link{Path: snap, Target: filepath.ToSlash(rel)})
+	return nil
 }
 
 // skip 报告遍历到的文件名是否属于不该进入快照的内容。
@@ -537,7 +549,7 @@ func excludedPath(rel string) bool {
 // fromRules 按白名单逐条收集。
 func (c *collector) fromRules() error {
 	for _, rule := range rules {
-		if !Selected(c.selection, rule.part) {
+		if !Selected(c.selection, rule.part) || excludedPartInMode(c.mode, rule.part) {
 			continue
 		}
 		if excludedPath(rule.src) {
@@ -551,26 +563,8 @@ func (c *collector) fromRules() error {
 			}
 			return err
 		}
-		// 白名单入口本身是链接时，分两种情况：
-		// 目标在主目录内 → 只记链接，恢复时重建，内容由目标自身的规则负责；
-		// 目标在主目录外 → 链接无法重建，改为跟随目标收集内容，避免整目录静默丢失。
+		// 链接、junction 等非常规条目一律跳过：不收集、不跟随、不读取内容。
 		if isSpecialMode(info.Mode()) {
-			target, resolved := c.linkTarget(src)
-			if resolved && InsideDir(c.home, target) {
-				c.addLink(src, rule.dst)
-				continue
-			}
-			real := src
-			if resolved {
-				real = target
-			}
-			if st, err := os.Stat(real); err != nil || !st.IsDir() {
-				c.addLink(src, rule.dst)
-				continue
-			}
-			if err := c.walkDir(real, rule); err != nil {
-				return err
-			}
 			continue
 		}
 		if !info.IsDir() {
@@ -584,7 +578,7 @@ func (c *collector) fromRules() error {
 	return nil
 }
 
-// walkDir 递归收集 root 下的文件与链接，快照路径以 rule.dst 为前缀。
+// walkDir 递归收集 root 下的普通文件，快照路径以 rule.dst 为前缀。
 func (c *collector) walkDir(root string, rule sourceRule) error {
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -593,9 +587,13 @@ func (c *collector) walkDir(root string, rule sourceRule) error {
 		if path == root {
 			return nil
 		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
 		name := d.Name()
 		if d.IsDir() {
-			if excludedNames[name] || strings.HasSuffix(name, ".lock") {
+			if rule.skipsDir(rel, name) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -603,17 +601,12 @@ func (c *collector) walkDir(root string, rule sourceRule) error {
 		if isLockFile(path, name) {
 			return nil
 		}
-		if c.skip(name, rule.part) {
+		if rule.skipsFile(name) || c.skip(name, rule.part) {
 			return nil
 		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
 		snap := rule.dst + "/" + filepath.ToSlash(rel)
-		// 链接（含 Windows 目录 junction）只记录指向，不读取内容。
+		// 链接（含 Windows 目录 junction）不收集也不跟随，避免把链接当普通文件误读。
 		if isSpecialEntry(d) {
-			c.addLink(path, snap)
 			return nil
 		}
 		c.addFile(path, snap)
@@ -621,16 +614,20 @@ func (c *collector) walkDir(root string, rule sourceRule) error {
 	})
 }
 
-// linkTarget 解析链接目标为绝对路径；失败时返回 ("", false)。
-func (c *collector) linkTarget(path string) (string, bool) {
-	target, err := os.Readlink(path)
-	if err != nil {
-		return "", false
+// skipsDir 报告规则遍历中的目录是否应整体跳过；相对根路径的顶层保留目录可覆盖全局排除名单。
+func (r sourceRule) skipsDir(rel, name string) bool {
+	if strings.HasSuffix(name, ".lock") || slices.Contains(r.excludeDirNames, name) {
+		return true
 	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(path), target)
+	if !excludedNames[name] {
+		return false
 	}
-	return target, true
+	return !(rel == name && slices.Contains(r.keepRootDirNames, name))
+}
+
+// skipsFile 报告文件名是否属于该规则额外排除的文件。
+func (r sourceRule) skipsFile(name string) bool {
+	return slices.Contains(r.excludeFileNames, name)
 }
 
 // personalDirs 把 .workbuddy/user-*-personal 目录下的文件纳入快照（workbuddy.memory 子项）。
@@ -668,7 +665,6 @@ func (c *collector) personalDirs() error {
 			}
 			snap := "workbuddy/personal/" + filepath.ToSlash(rel)
 			if isSpecialEntry(d) {
-				c.addLink(path, snap)
 				return nil
 			}
 			c.addFile(path, snap)
@@ -701,7 +697,7 @@ var memoryFallbackDirs = []struct {
 // 每个父目录归属一个 part，随选择过滤。
 func (c *collector) memoryFallback() error {
 	for _, pd := range memoryFallbackDirs {
-		if !Selected(c.selection, pd.part) {
+		if !Selected(c.selection, pd.part) || excludedPartInMode(c.mode, pd.part) {
 			continue
 		}
 		root := filepath.Join(c.home, filepath.FromSlash(pd.path))
@@ -742,7 +738,6 @@ func (c *collector) memoryFallback() error {
 				}
 			}
 			if isSpecialEntry(d) {
-				c.addLink(path, snap)
 				return nil
 			}
 			c.addFile(path, snap)

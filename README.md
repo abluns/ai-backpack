@@ -24,6 +24,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 - **单实例**：无论原地双击、复制副本还是把 exe 改名，都只运行一个实例；后启动的进程会把已运行的主窗口调到前台后退出。
 - **开机自启**：「设置」页或托盘菜单可开启，登录 Windows 后自动运行（写入当前用户的 Run 键，无需管理员权限；任务管理器里禁用后，软件内的状态会如实显示为关闭）。
 - **关闭到托盘**：「设置」页可切换点关闭按钮时是最小化到托盘还是退出程序，默认退出程序。
+- **技能管理方式自动适配**：按本机安装登记（Windows 卸载项、App Paths 与安装目录中的 `cc-switch.exe` / `magpie.exe`）检测 CC Switch 与 Magpie。仅安装 CC Switch 走 CC Switch 模式，仅安装 Magpie 走 Magpie 模式，两者都未安装沿用通用逻辑；两者同时安装时拦截备份与恢复并提示卸载其一，界面提供「重新检测」。备份与恢复不采集、不重建任何技能软链接，恢复完成后由 CC Switch 或 Magpie 界面同步一次链接补齐。环境变量 `AI_BACKPACK_TOOL_MODE` 可覆盖检测结果（`none` / `ccswitch` / `magpie` / `conflict`，兼容旧值 `both`），主要用于测试与临时切换。
 
 ## WebDAV 地址
 
@@ -39,37 +40,41 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 | 来源 | 备份内容 |
 | --- | --- |
-| Skills 技能库（`~/.agents/skills`） | 跨工具共享的技能文件 |
 | Claude Code（`~/.claude`） | 全局配置、规则、命令、技能与项目记忆 |
-| Claude Desktop（`~/AppData/Roaming/Claude`） | 桌面版 MCP 配置 |
 | Codex（`~/.codex`） | 配置、规则、代理、提示词、凭据与记忆 |
-| Hermes（`~/.hermes`） | 配置、凭据、技能、定时任务与长期记忆 |
 | OpenCode（`~/.config/opencode`） | 配置、代理、命令、技能与主题 |
-| ZCode（`~/.zcode`） | CLI 与 provider 配置、凭据、技能与项目记忆 |
+| Magpie（`~/.config/magpie`） | 供应商与路由组、设置与配置档、网关密钥、资源库、记忆、插件、登录凭据与同步设置 |
+| CC Switch（`~/.cc-switch`） | 设备设置、登录凭据、技能与配置表 |
+| Skills 技能库（`~/.agents/skills`） | 跨工具共享的技能文件 |
 | WorkBuddy（`~/.workbuddy`） | 设置、MCP、记忆、技能与团队配置 |
+| Qoder CLI（`~/.qoder-cn`） | 全局配置、规则、命令、技能与记忆 |
+| Hermes（`~/.hermes`） | 配置、凭据、技能、定时任务与长期记忆 |
+| ZCode（`~/.zcode`） | CLI 与 provider 配置、凭据、技能与项目记忆 |
+| Oh My Pi（`~/.omp/agent`） | 配置、MCP、规则、技能与 profile |
+| Gemini CLI（`~/.gemini`） | 配置、环境变量、策略与凭据 |
+| Grok Build（`~/.grok`） | 配置、凭据、规则、技能与工作流 |
 | Copilot CLI（`~/.copilot`） | 设置、指令、MCP 与技能 |
 | CodeBuddy（`~/.codebuddy`） | 设置、指令、规则、MCP 与技能 |
-| CC Switch（`~/.cc-switch`） | 设备设置、登录凭据、技能与配置表 |
-| 全局工具（`~/.mcp.json`） | MCP、Git 与 npm 的全局配置 |
+| Claude Desktop（`~/AppData/Roaming/Claude`） | 桌面版 MCP 配置 |
 | VS Code（`~/AppData/Roaming/Code/User`） | 用户设置、快捷键、代码片段与 MCP |
-| Grok Build（`~/.grok`） | 配置、凭据、规则、技能与工作流 |
-| Gemini CLI（`~/.gemini`） | 配置、环境变量、策略与凭据 |
 | Antigravity（`~/.gemini`） | CLI 与全局配置、规则、技能与凭据 |
-| Qoder CLI（`~/.qoder-cn`） | 全局配置、规则、命令、技能与记忆 |
-| OpenClaw（`~/.openclaw`） | 配置、凭据、工作区与技能 |
 | Pi（`~/.pi/agent`） | 配置、凭据、规则与技能 |
-| Oh My Pi（`~/.omp/agent`） | 配置、MCP、规则、技能与 profile |
 | DSH Harness（`~/.dsh`） | 设置、profile、技能与凭据 |
-| Magpie（`~/.config/magpie`） | 供应商与路由组、设置与配置档、网关密钥、资源库、记忆、插件、登录凭据与同步设置 |
+| OpenClaw（`~/.openclaw`） | 配置、凭据、工作区与技能 |
+| 全局工具（`~/.mcp.json`） | MCP、Git 与 npm 的全局配置 |
 | SSH（`~/.ssh`） | SSH 配置、私钥、公钥与 known_hosts |
 
 `.bak`、`.old`、`.orig`、`.tmp`、`.swp`、`~` 结尾的备份与临时残留文件在任何位置都不会进入快照；会话记录、日志、SQLite 数据库、字节码缓存（`__pycache__`）、团队收件箱（`inboxes`，成员间对话）与插件市场的下载缓存（`marketplaces`，含各平台二进制）也不会进入快照（CC Switch 的配置表由专用导出处理）。
 
-插件与扩展属于各 IDE 的用户安装行为，由工具自己管理，不进备份：任何层级的 `plugins` / `plugin` / `extensions` 目录整体跳过（新增工具无需再补规则），`installed_plugins.json`、`known_marketplaces.json`、`configured-plugins.json` 这类清单同样跳过。换机恢复后需要在各工具内重新安装插件。
+Magpie 资源库的下载与安装暂存目录 `library/.downloads`、`library/.installing`，以及可按本机环境重新生成的缓存与状态文件（`mcp-hub-servers.json`、`library/plugin-native.json`）不进备份。
 
-恢复按文件级合并：技能内容不同会覆盖，覆盖前先把整个 `~/.agents/skills` 备份一份；MCP 配置按键级合并，只补入本机没有的服务器，同名服务器保留本机设置；其他文件只补缺失，已存在的本机内容不会被旧快照覆盖。快照内出现白名单之外的路径前缀时直接拒绝，不会写到主目录的其他位置。
+插件与扩展属于各 IDE 的用户安装行为，由工具自己管理，不进备份：除 Magpie 资源库顶层的 `library/plugins`（属于资源库内容，随资源库一起备份）外，任何层级的 `plugins` / `plugin` / `extensions` 目录整体跳过（新增工具无需再补规则），`installed_plugins.json`、`known_marketplaces.json`、`configured-plugins.json` 这类清单同样跳过。换机恢复后需要在各工具内重新安装插件。
 
-目录链接（Windows 上的 junction，如 `~/.claude/skills/*` 指向 `~/.agents/skills/*`）不复制内容，只在清单里记录目标，恢复时于本机没有同名条目处重建；本机已有同名条目一律保留。
+Magpie 模式下不展示也不收集「Skills 技能库（`~/.agents/skills`）」与「CC Switch（`~/.cc-switch`）」两个来源，技能真身由「Magpie 资源库」负责，CC Switch 配置表也不导出。
+
+恢复按文件级合并：技能内容不同会覆盖，覆盖前先把整个 `~/.agents/skills` 备份一份；MCP 配置按键级合并，只补入本机没有的服务器，同名服务器保留本机设置；其他文件只补缺失，已存在的本机内容不会被旧快照覆盖。快照内出现白名单之外的路径前缀时直接拒绝，不会写到主目录的其他位置。Magpie 模式下跳过旧快照中的 `agents/skills/*`、`cc-switch/skills/*` 与 `cc-switch/config-tables.json`，不调用 CC Switch 配置表写回；旧 CC Switch 快照里的技能需在 Magpie 中重新安装或手动迁移。
+
+技能软链接（Windows 上的目录 junction，如 `~/.claude/skills/*` 指向 `~/.agents/skills/*`）不再被收集或重建，旧快照 `manifest.json` 中遗留的 `links` 字段会被忽略。恢复完成后请打开当前使用的管理工具界面点击一次同步/修复链接：CC Switch 模式在 CC Switch 中同步，Magpie 模式在 Magpie 中触发技能同步。
 
 ## 数据位置
 
@@ -84,7 +89,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 ```powershell
 python build.py              # 版本号取自 internal/config 的 AppVersion
-python build.py 1.0.7        # 指定版本号
+python build.py 1.0.8        # 指定版本号
 python build.py --fix        # 先 gofmt / goimports 再构建
 python build.py --skip-tests # 跳过单元测试
 python build.py --check      # 只做检查与测试，不产出二进制
@@ -103,6 +108,7 @@ python build.py --check      # 只做检查与测试，不产出二进制
 main.go                    界面、路由与各页面状态机
 icon.go                    图标嵌入与品牌图渲染
 internal/appservice        界面与备份/恢复/WebDAV 之间的服务层
+internal/toolmode          CC Switch / Magpie 安装检测与技能管理模式
 internal/backup            备份规则、收集、清单与快照打包
 internal/restore           快照解包与文件级合并恢复
 internal/crypto            快照 AES-256-GCM 加解密
