@@ -60,6 +60,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 | Pi（`~/.pi/agent`） | 配置、凭据、规则与技能 |
 | Oh My Pi（`~/.omp/agent`） | 配置、MCP、规则、技能与 profile |
 | DSH Harness（`~/.dsh`） | 设置、profile、技能与凭据 |
+| Magpie（`~/.config/magpie`） | 供应商与路由组、设置与配置档、网关密钥、资源库、记忆、插件、登录凭据与同步设置 |
 | SSH（`~/.ssh`） | SSH 配置、私钥、公钥与 known_hosts |
 
 `.bak`、`.old`、`.orig`、`.tmp`、`.swp`、`~` 结尾的备份与临时残留文件在任何位置都不会进入快照；会话记录、日志、SQLite 数据库、字节码缓存（`__pycache__`）、团队收件箱（`inboxes`，成员间对话）与插件市场的下载缓存（`marketplaces`，含各平台二进制）也不会进入快照（CC Switch 的配置表由专用导出处理）。
@@ -83,7 +84,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 ```powershell
 python build.py              # 版本号取自 internal/config 的 AppVersion
-python build.py 1.0.6        # 指定版本号
+python build.py 1.0.7        # 指定版本号
 python build.py --fix        # 先 gofmt / goimports 再构建
 python build.py --skip-tests # 跳过单元测试
 python build.py --check      # 只做检查与测试，不产出二进制

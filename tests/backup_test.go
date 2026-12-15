@@ -738,6 +738,8 @@ func TestCommonIDESources(t *testing.T) {
 		".omp/agent/commands/review.md":              "review",
 		".dsh/.credentials.yaml":                     "version: 1\n",
 		".dsh/profiles/desktop/cordis.patch.yml":     "a: 1\n",
+		".config/magpie/settings.json":               `{"theme":"system"}`,
+		".config/magpie/memory/index.json":           `{"memories":[]}`,
 		"AppData/Roaming/Code/User/settings.json":    `{}`,
 		"AppData/Roaming/Code/User/snippets/go.json": `{}`,
 	}
@@ -756,7 +758,7 @@ func TestCommonIDESources(t *testing.T) {
 	for _, s := range infos {
 		byID[s.ID] = s
 	}
-	for _, id := range []string{"grok", "openclaw", "gemini", "agy", "qoder", "pi", "omp", "dsh", "vscode"} {
+	for _, id := range []string{"grok", "openclaw", "gemini", "agy", "qoder", "pi", "omp", "dsh", "magpie", "vscode"} {
 		s, ok := byID[id]
 		if !ok {
 			t.Fatalf("缺少来源 %s", id)
@@ -800,6 +802,8 @@ func TestCommonIDESources(t *testing.T) {
 		"pi/mcp.json",
 		"dsh/credentials.yaml",
 		"dsh/profiles/desktop/cordis.patch.yml",
+		"magpie/settings.json",
+		"magpie/memory/index.json",
 		"vscode/settings.json",
 		"vscode/snippets/go.json",
 	}

@@ -112,6 +112,24 @@ func skipSkillAsset(skipAssets bool, part, name string) bool {
 	return skipAssets && part == partAgentsSkills && assetExts[strings.ToLower(filepath.Ext(name))]
 }
 
+// isLockFile 报告 name 是否是紧挨数据文件的进程锁（providers.json.lock）。
+// 这类锁只随运行中的进程存在，下次启动会重建，不属于配置；而源码里
+// 的 Gemfile.lock、Cargo.lock 没有同名的带扩展名数据文件，仍要保留。
+func isLockFile(path, name string) bool {
+	lower := strings.ToLower(name)
+	if !strings.HasSuffix(lower, ".lock") {
+		return false
+	}
+	base := name[:len(name)-len(".lock")]
+	switch strings.ToLower(filepath.Ext(base)) {
+	case ".json", ".yml", ".yaml":
+	default:
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(filepath.Dir(path), base))
+	return err == nil
+}
+
 // isSpecialEntry 报告遍历条目是否为链接、junction 等非常规条目。
 // Windows 的目录 junction 在 Go 1.23+ 中标记为 ModeIrregular 而不是 ModeSymlink，
 // 只判断 ModeSymlink 会把 junction 当成普通文件，读取时报 Incorrect function。
@@ -128,6 +146,17 @@ func isSpecialMode(m fs.FileMode) bool {
 const (
 	partAgentsSkills = "agents.skills"
 	partSSH          = "ssh.config"
+
+	// Magpie 的目录与子项 ID 同样由规则与来源元信息共用，避免字符串漂移。
+	magpieDir           = ".config/magpie"
+	partMagpieProviders = "magpie.providers"
+	partMagpieSettings  = "magpie.settings"
+	partMagpieKeys      = "magpie.keys"
+	partMagpieLibrary   = "magpie.library"
+	partMagpieMemory    = "magpie.memory"
+	partMagpiePlugins   = "magpie.plugins"
+	partMagpieLogins    = "magpie.logins"
+	partMagpieSync      = "magpie.sync"
 )
 
 // rules 是显式白名单。src 相对用户主目录，dst 是快照内路径，part 是所属备份子项。
@@ -372,6 +401,26 @@ var rules = []sourceRule{
 	{src: ".dsh/skills", dst: "dsh/skills", part: "dsh.config"},
 	{src: ".dsh/profiles", dst: "dsh/profiles", part: "dsh.config"},
 
+	// Magpie：~/.config/magpie/。只收配置、凭据与记忆；用量、额度、图标、
+	// 请求日志、自动备份文件与其他运行状态都不进快照。
+	{src: magpieDir + "/providers.json", dst: "magpie/providers.json", part: partMagpieProviders},
+	{src: magpieDir + "/settings.json", dst: "magpie/settings.json", part: partMagpieSettings},
+	{src: magpieDir + "/profiles.json", dst: "magpie/profiles.json", part: partMagpieSettings},
+	// 网关密钥与按账号分组的密钥，官方备份同样纳入。
+	{src: magpieDir + "/caller-keys.json", dst: "magpie/caller-keys.json", part: partMagpieKeys},
+	{src: magpieDir + "/account-groups.json", dst: "magpie/account-groups.json", part: partMagpieKeys},
+	{src: magpieDir + "/library.json", dst: "magpie/library.json", part: partMagpieLibrary},
+	// 资源库目录里有指令正文，将来新增 skills/ 也一并带走。
+	{src: magpieDir + "/library", dst: "magpie/library", part: partMagpieLibrary},
+	// 记忆是所有 Agent 共用的事实与索引，官方备份同样携带。
+	{src: magpieDir + "/memory", dst: "magpie/memory", part: partMagpieMemory},
+	{src: magpieDir + "/plugins.json", dst: "magpie/plugins.json", part: partMagpiePlugins},
+	{src: magpieDir + "/plugins.yml", dst: "magpie/plugins.yml", part: partMagpiePlugins},
+	{src: magpieDir + "/logins.json", dst: "magpie/logins.json", part: partMagpieLogins},
+	{src: magpieDir + "/plugin-auth.json", dst: "magpie/plugin-auth.json", part: partMagpieLogins},
+	{src: magpieDir + "/sync.json", dst: "magpie/sync.json", part: partMagpieSync},
+	{src: magpieDir + "/autobackup.json", dst: "magpie/autobackup.json", part: partMagpieSync},
+
 	// SSH：整目录递归，私钥、公钥、config 与 known_hosts 一并纳入。
 	{src: ".ssh", dst: "ssh", part: partSSH},
 }
@@ -549,6 +598,9 @@ func (c *collector) walkDir(root string, rule sourceRule) error {
 			if excludedNames[name] || strings.HasSuffix(name, ".lock") {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if isLockFile(path, name) {
 			return nil
 		}
 		if c.skip(name, rule.part) {

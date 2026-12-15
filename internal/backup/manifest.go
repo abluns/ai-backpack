@@ -157,6 +157,7 @@ var snapBases = map[string]string{
 	"gitconfig":       ".gitconfig",
 	"grok":            ".grok",
 	"hermes":          ".hermes",
+	"magpie":          ".config/magpie",
 	"mcp.json":        ".mcp.json",
 	"npmrc":           ".npmrc",
 	"omp":             ".omp/agent",

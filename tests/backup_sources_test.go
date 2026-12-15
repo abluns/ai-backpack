@@ -140,6 +140,25 @@ func TestClaudeJSONSanitized(t *testing.T) {
 	}
 }
 
+// assertSnapsRoundTrip 断言快照条目都已收集，且能映射回本机路径。
+func assertSnapsRoundTrip(t *testing.T, home string, got map[string]bool, want map[string]string) {
+	t.Helper()
+	for snap, rel := range want {
+		if !got[snap] {
+			t.Errorf("缺少 %s", snap)
+			continue
+		}
+		target, ok := backup.LocalPath(home, snap)
+		if !ok {
+			t.Errorf("LocalPath(%s) 被拒绝", snap)
+			continue
+		}
+		if target != filepath.Join(home, filepath.FromSlash(rel)) {
+			t.Errorf("LocalPath(%s) = %q, 期望 %q", snap, target, rel)
+		}
+	}
+}
+
 // 新增来源要能收集，也要能映射回本机路径。
 func TestNewSourcesRoundTrip(t *testing.T) {
 	home := t.TempDir()
@@ -166,20 +185,7 @@ func TestNewSourcesRoundTrip(t *testing.T) {
 		"vscode-insiders/mcp.json":                  "AppData/Roaming/Code - Insiders/User/mcp.json",
 		"claude-desktop/claude_desktop_config.json": "AppData/Roaming/Claude/claude_desktop_config.json",
 	}
-	for snap, rel := range want {
-		if !got[snap] {
-			t.Errorf("缺少 %s", snap)
-			continue
-		}
-		target, ok := backup.LocalPath(home, snap)
-		if !ok {
-			t.Errorf("LocalPath(%s) 被拒绝", snap)
-			continue
-		}
-		if target != filepath.Join(home, filepath.FromSlash(rel)) {
-			t.Errorf("LocalPath(%s) = %q, 期望 %q", snap, target, rel)
-		}
-	}
+	assertSnapsRoundTrip(t, home, got, want)
 	if got["claude/plugins/installed_plugins.json"] || got["claude/plugins/plugin-catalog-cache.json"] {
 		t.Error("插件目录内的文件不应备份")
 	}
@@ -261,20 +267,7 @@ func TestSSHDirectory(t *testing.T) {
 		"ssh/id_ed25519.pub": ".ssh/id_ed25519.pub",
 		"ssh/known_hosts":    ".ssh/known_hosts",
 	}
-	for snap, rel := range want {
-		if !got[snap] {
-			t.Errorf("缺少 %s", snap)
-			continue
-		}
-		target, ok := backup.LocalPath(home, snap)
-		if !ok {
-			t.Errorf("LocalPath(%s) 被拒绝", snap)
-			continue
-		}
-		if target != filepath.Join(home, filepath.FromSlash(rel)) {
-			t.Errorf("LocalPath(%s) = %q, 期望 %q", snap, target, rel)
-		}
-	}
+	assertSnapsRoundTrip(t, home, got, want)
 
 	// 来源发现：本机存在时应标记为 found。
 	var sshFound bool
@@ -321,6 +314,154 @@ func TestFingerprintIncludesLinks(t *testing.T) {
 	}
 	if backup.Fingerprint(entries, nil) == backup.Fingerprint(entries, one) {
 		t.Fatal("新增链接应改变指纹")
+	}
+}
+
+// Magpie 只收配置、凭据与记忆：供应商、设置、密钥、资源库、记忆、插件、
+// 登录与同步设置。目录规则内的锁文件、运行状态、缓存与被排除目录仍跳过。
+func TestMagpieSource(t *testing.T) {
+	home := t.TempDir()
+	for rel, body := range map[string]string{
+		".config/magpie/providers.json":                 `{"providers":[]}`,
+		".config/magpie/settings.json":                  `{"theme":"system"}`,
+		".config/magpie/profiles.json":                  `{}`,
+		".config/magpie/caller-keys.json":               `[]`,
+		".config/magpie/account-groups.json":            `[]`,
+		".config/magpie/library.json":                   `{"mcp":[]}`,
+		".config/magpie/library/instructions.md":        "# instructions\n",
+		".config/magpie/library/plugin-native.json":     `{}`,
+		".config/magpie/library/skills/ui/SKILL.md":     "# skill\n",
+		".config/magpie/library/skills/ui/Cargo.lock":   "version = 4\n",
+		".config/magpie/library/skills/ui/Gemfile":      "source 'https://rubygems.org'\n",
+		".config/magpie/library/skills/ui/Gemfile.lock": "GEM\n",
+		".config/magpie/memory/index.json":              `{"memories":[]}`,
+		".config/magpie/memory/m_cf39b0f3a448.md":       "# memory\n",
+		".config/magpie/memory/meta.json":               `{}`,
+		".config/magpie/plugins.json":                   `{"plugins":[]}`,
+		".config/magpie/plugins.yml":                    "preset: all\n",
+		".config/magpie/plugin-auth.json":               `{}`,
+		".config/magpie/logins.json":                    `[]`,
+		".config/magpie/sync.json":                      `{"url":"https://dav.example.com"}`,
+		".config/magpie/autobackup.json":                `{"hours":6}`,
+		// 以下都位于目录规则内，用于验证遍历时的排除逻辑。
+		".config/magpie/library/plugin-native.json.lock":           "",
+		".config/magpie/memory/meta.json.lock":                     "",
+		".config/magpie/memory/meta.json.bak":                      `{}`,
+		".config/magpie/library/usage.jsonl":                       "{}\n",
+		".config/magpie/library/cache/index.json":                  `{}`,
+		".config/magpie/library/sessions/s.json":                   `{}`,
+		".config/magpie/library/backups/old.json":                  `{}`,
+		".config/magpie/library/plugins/node_modules/pkg/index.js": "module.exports = 1\n",
+	} {
+		writeFile(t, home, rel, body)
+	}
+
+	collected, err := backup.Collect(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range collected {
+		got[f.Snap] = true
+	}
+
+	want := map[string]string{
+		"magpie/providers.json":                 ".config/magpie/providers.json",
+		"magpie/settings.json":                  ".config/magpie/settings.json",
+		"magpie/profiles.json":                  ".config/magpie/profiles.json",
+		"magpie/caller-keys.json":               ".config/magpie/caller-keys.json",
+		"magpie/account-groups.json":            ".config/magpie/account-groups.json",
+		"magpie/library.json":                   ".config/magpie/library.json",
+		"magpie/library/instructions.md":        ".config/magpie/library/instructions.md",
+		"magpie/library/plugin-native.json":     ".config/magpie/library/plugin-native.json",
+		"magpie/library/skills/ui/SKILL.md":     ".config/magpie/library/skills/ui/SKILL.md",
+		"magpie/library/skills/ui/Cargo.lock":   ".config/magpie/library/skills/ui/Cargo.lock",
+		"magpie/library/skills/ui/Gemfile.lock": ".config/magpie/library/skills/ui/Gemfile.lock",
+		"magpie/memory/index.json":              ".config/magpie/memory/index.json",
+		"magpie/memory/m_cf39b0f3a448.md":       ".config/magpie/memory/m_cf39b0f3a448.md",
+		"magpie/memory/meta.json":               ".config/magpie/memory/meta.json",
+		"magpie/plugins.json":                   ".config/magpie/plugins.json",
+		"magpie/plugins.yml":                    ".config/magpie/plugins.yml",
+		"magpie/plugin-auth.json":               ".config/magpie/plugin-auth.json",
+		"magpie/logins.json":                    ".config/magpie/logins.json",
+		"magpie/sync.json":                      ".config/magpie/sync.json",
+		"magpie/autobackup.json":                ".config/magpie/autobackup.json",
+	}
+	assertSnapsRoundTrip(t, home, got, want)
+
+	for _, snap := range []string{
+		"magpie/library/plugin-native.json.lock",
+		"magpie/memory/meta.json.lock",
+		"magpie/memory/meta.json.bak",
+		"magpie/library/usage.jsonl",
+		"magpie/library/cache/index.json",
+		"magpie/library/sessions/s.json",
+		"magpie/library/backups/old.json",
+		"magpie/library/plugins/node_modules/pkg/index.js",
+	} {
+		if got[snap] {
+			t.Errorf("不应备份 %s", snap)
+		}
+	}
+
+	// 来源发现：Magpie 存在时应标记为 found，八个子项都可勾选。
+	byID := map[string]backup.SourceInfo{}
+	for _, s := range backup.DiscoverSources(home) {
+		byID[s.ID] = s
+	}
+	magpie, ok := byID["magpie"]
+	if !ok {
+		t.Fatal("DiscoverSources 缺少 magpie 来源")
+	}
+	if !magpie.Found {
+		t.Error("本机存在 .config/magpie，来源应标记为 found")
+	}
+	wantParts := []string{
+		"magpie.providers",
+		"magpie.settings",
+		"magpie.keys",
+		"magpie.library",
+		"magpie.memory",
+		"magpie.plugins",
+		"magpie.logins",
+		"magpie.sync",
+	}
+	if len(magpie.Parts) != len(wantParts) {
+		t.Fatalf("magpie parts = %d, 期望 %d", len(magpie.Parts), len(wantParts))
+	}
+	foundParts := map[string]bool{}
+	for _, p := range magpie.Parts {
+		foundParts[p.ID] = true
+		if !p.Found {
+			t.Errorf("magpie part %s 应检测到", p.ID)
+		}
+	}
+	for _, id := range wantParts {
+		if !foundParts[id] {
+			t.Errorf("magpie 缺少子项 %s", id)
+		}
+	}
+
+	// 取消供应商与密钥子项后，设置、配置档等其余内容仍保留。
+	filtered, err := backup.CollectSelected(home, map[string]bool{
+		"magpie.providers": false,
+		"magpie.keys":      false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filteredSnaps := map[string]bool{}
+	for _, f := range filtered.Files {
+		filteredSnaps[f.Snap] = true
+	}
+	if filteredSnaps["magpie/providers.json"] {
+		t.Error("取消 magpie.providers 后仍收集到 providers.json")
+	}
+	if filteredSnaps["magpie/caller-keys.json"] || filteredSnaps["magpie/account-groups.json"] {
+		t.Error("取消 magpie.keys 后仍收集到密钥或账号分组")
+	}
+	if !filteredSnaps["magpie/settings.json"] || !filteredSnaps["magpie/profiles.json"] {
+		t.Error("取消供应商与密钥后，设置与配置档应保留")
 	}
 }
 

@@ -146,6 +146,19 @@ var sources = []sourceMeta{
 		parts: map[string]string{"dsh.config": "配置与凭证（settings.yaml、.env、.credentials.yaml、profiles、skills）"},
 	},
 	{
+		id: "magpie", title: "Magpie (~/.config/magpie)", desc: "供应商、设置、资源库、记忆与插件",
+		parts: map[string]string{
+			partMagpieProviders: "供应商与路由组（providers.json，含 API Key）",
+			partMagpieSettings:  "应用设置与配置档（settings.json、profiles.json）",
+			partMagpieKeys:      "网关密钥与账号分组（caller-keys.json、account-groups.json）",
+			partMagpieLibrary:   "资源库（library.json、指令与技能）",
+			partMagpieMemory:    "记忆（memory/ 的事实与索引）",
+			partMagpiePlugins:   "插件（plugins.json、plugins.yml）",
+			partMagpieLogins:    "登录凭据（logins.json、plugin-auth.json）",
+			partMagpieSync:      "同步与自动备份（sync.json、autobackup.json）",
+		},
+	},
+	{
 		id: "ssh", title: "SSH (~/.ssh)", desc: "SSH 配置、私钥、公钥与已知主机",
 		parts: map[string]string{partSSH: "SSH 目录（config、私钥、known_hosts 等）"},
 	},
