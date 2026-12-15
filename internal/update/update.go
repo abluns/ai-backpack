@@ -80,7 +80,7 @@ var sourceSpecs = []struct {
 	}},
 	{SourceGitCode, sourceSpec{
 		name: "GitCode", base: "https://api.gitcode.com/api/v5",
-		latest: "/repos/%s/%s/releases/latest", query: "type=latest", accept: "application/json",
+		latest: "/repos/%s/%s/releases/latest", query: "type=latest", accept: "application/json", token: "GITCODE_TOKEN",
 	}},
 }
 
@@ -117,6 +117,21 @@ func lookupSource(s Source) (sourceSpec, bool) {
 		}
 	}
 	return sourceSpec{}, false
+}
+
+// SetSourceBase 临时把来源接口地址指向 base，返回恢复原地址的函数；
+// ok 为 false 表示来源不存在。供测试把接口指向本地服务器，避免依赖真实网络。
+// 须在并发请求开始前调用。
+func SetSourceBase(s Source, base string) (restore func(), ok bool) {
+	for i := range sourceSpecs {
+		if sourceSpecs[i].id != s {
+			continue
+		}
+		old := sourceSpecs[i].spec.base
+		sourceSpecs[i].spec.base = base
+		return func() { sourceSpecs[i].spec.base = old }, true
+	}
+	return nil, false
 }
 
 var (
@@ -177,12 +192,13 @@ func LatestFromSource(ctx context.Context, s Source) (*Release, error) {
 	return fetchLatest(ctx, u, spec)
 }
 
-// LatestFrom 从给定 API 基础地址查询 owner/repo 的最新正式发行版（GitCode 协议）。
-// 供测试指向本地服务器，避免依赖真实网络。
+// LatestFrom 从给定 API 基础地址查询 owner/repo 的最新正式发行版（GitCode 协议，
+// 沿用 GitCode 来源的鉴权配置）。供测试指向本地服务器，避免依赖真实网络。
 func LatestFrom(ctx context.Context, baseURL, owner, repo string) (*Release, error) {
 	u := fmt.Sprintf("%s/repos/%s/%s/releases/latest?type=latest",
 		strings.TrimRight(baseURL, "/"), owner, repo)
-	return fetchLatest(ctx, u, sourceSpec{accept: "application/json"})
+	spec, _ := lookupSource(SourceGitCode)
+	return fetchLatest(ctx, u, spec)
 }
 
 // fetchLatest 请求发行版接口并解析结果。
