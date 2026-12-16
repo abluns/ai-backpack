@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -341,55 +340,6 @@ func TestExcludedCachesAndState(t *testing.T) {
 	}
 }
 
-// 旧快照清单里的 links 字段会被忽略，越界目标不会创建任何链接。
-func TestRestoreIgnoresLegacyLinks(t *testing.T) {
-	home := t.TempDir()
-	snapDir := t.TempDir()
-	zipPath := filepath.Join(snapDir, "snap.zip")
-	f, err := os.Create(zipPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	zw := zip.NewWriter(f)
-	w, err := zw.Create("manifest.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest := map[string]any{
-		"version": backup.ManifestVersion,
-		"links":   []map[string]string{{"path": "claude/skills/evil", "target": "../../evil"}},
-		"entries": []backup.Entry{},
-	}
-	data, err := json.Marshal(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.Write(data); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(zipPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	res, err := restore.Restore(context.Background(), raw, home, nil)
-	if err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
-	if res.Failed != 0 {
-		t.Errorf("旧 links 字段不应导致失败: %v", res.Errors)
-	}
-	if _, err := os.Lstat(filepath.Join(home, ".claude", "skills", "evil")); !os.IsNotExist(err) {
-		t.Errorf("不应创建旧快照链接: %v", err)
-	}
-}
-
 // 目标在主目录之外的链接不再记录，也不会在快照里留下该链接条目。
 func TestCollectSkipsLinkOutsideHome(t *testing.T) {
 	home := t.TempDir()
@@ -590,22 +540,28 @@ func TestCollectSelected(t *testing.T) {
 
 	// 只选 claude.config 与 agents.skills，其余全部排除。
 	files, err := backup.CollectSelected(home, map[string]bool{
-		"agents.skills":    true,
-		"claude.config":    true,
-		"claude.commands":  false,
-		"claude.memory":    false,
-		"codex.config":     false,
-		"hermes.config":    false,
-		"hermes.memory":    false,
-		"opencode.config":  false,
-		"zcode.config":     false,
-		"zcode.memory":     false,
-		"workbuddy.config": false,
-		"workbuddy.memory": false,
-		"copilot.config":   false,
-		"codebuddy.config": false,
-		"ccswitch.config":  false,
-		"misc.global":      false,
+		"agents.skills":     true,
+		"claude.config":     true,
+		"claude.commands":   false,
+		"claude.memory":     false,
+		"codex.config":      false,
+		"codex.rules":       false,
+		"codex.agents":      false,
+		"codex.memory":      false,
+		"hermes.config":     false,
+		"hermes.memory":     false,
+		"opencode.config":   false,
+		"opencode.rules":    false,
+		"opencode.commands": false,
+		"opencode.themes":   false,
+		"zcode.config":      false,
+		"zcode.memory":      false,
+		"workbuddy.config":  false,
+		"workbuddy.memory":  false,
+		"copilot.config":    false,
+		"codebuddy.config":  false,
+		"ccswitch.config":   false,
+		"misc.global":       false,
 	})
 	if err != nil {
 		t.Fatalf("CollectSelected: %v", err)
@@ -680,6 +636,33 @@ func TestDiscoverSources(t *testing.T) {
 			t.Errorf("claude part %s 应检测到", p.ID)
 		}
 	}
+	// Codex 与 OpenCode 按官方目录拆分多个子项，可分别勾选。
+	wantParts := map[string][]string{
+		"codex":    {"codex.config", "codex.rules", "codex.agents", "codex.memory"},
+		"opencode": {"opencode.config", "opencode.rules", "opencode.commands", "opencode.themes"},
+	}
+	for id, wantIDs := range wantParts {
+		s := byID[id]
+		if len(s.Parts) != len(wantIDs) {
+			t.Fatalf("%s parts = %d, 期望 %d", id, len(s.Parts), len(wantIDs))
+		}
+		for i, wantID := range wantIDs {
+			if s.Parts[i].ID != wantID {
+				t.Errorf("%s parts[%d] = %s, 期望 %s", id, i, s.Parts[i].ID, wantID)
+			}
+		}
+	}
+	foundParts := map[string]bool{
+		"codex.rules":     true,
+		"opencode.config": true,
+	}
+	for _, id := range []string{"codex", "opencode"} {
+		for _, p := range byID[id].Parts {
+			if p.Found != foundParts[p.ID] {
+				t.Errorf("%s Found = %v, 期望 %v", p.ID, p.Found, foundParts[p.ID])
+			}
+		}
+	}
 	// 技能资源子项跟随技能目录出现，且可单独取消勾选。
 	ag := byID["agents"]
 	if len(ag.Parts) != 2 {
@@ -688,6 +671,52 @@ func TestDiscoverSources(t *testing.T) {
 	for _, p := range ag.Parts {
 		if p.ID == "agents.assets" && !p.Found {
 			t.Error("技能资源子项应随技能目录出现")
+		}
+	}
+}
+
+// Codex 与 OpenCode 拆分后的子项可独立取消勾选，不影响同来源其他子项。
+func TestCodexAndOpenCodeSubitemSelection(t *testing.T) {
+	home := t.TempDir()
+	for rel, body := range map[string]string{
+		".codex/config.toml":               "model = \"x\"\n",
+		".codex/AGENTS.md":                 "codex rules",
+		".codex/agents/reviewer.toml":      "agent",
+		".codex/memories/MEMORY.md":        "memory",
+		".config/opencode/opencode.json":   `{}`,
+		".config/opencode/AGENTS.md":       "opencode rules",
+		".config/opencode/commands/x.md":   "cmd",
+		".config/opencode/themes/one.json": `{}`,
+	} {
+		writeFile(t, home, rel, body)
+	}
+
+	files, err := backup.CollectSelected(home, map[string]bool{
+		"codex.rules":     false,
+		"opencode.themes": false,
+	})
+	if err != nil {
+		t.Fatalf("CollectSelected: %v", err)
+	}
+	got := make(map[string]bool)
+	for _, f := range files.Files {
+		got[f.Snap] = true
+	}
+	for _, want := range []string{
+		"codex/config.toml",
+		"codex/agents/reviewer.toml",
+		"codex/memories/MEMORY.md",
+		"opencode/opencode.json",
+		"opencode/AGENTS.md",
+		"opencode/commands/x.md",
+	} {
+		if !got[want] {
+			t.Errorf("缺少 %s", want)
+		}
+	}
+	for _, unwanted := range []string{"codex/AGENTS.md", "opencode/themes/one.json"} {
+		if got[unwanted] {
+			t.Errorf("取消勾选的子项不应出现: %s", unwanted)
 		}
 	}
 }

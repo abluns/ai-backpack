@@ -9,8 +9,8 @@ import (
 
 // 本包把白名单组织为"来源（Source）→ 子项（Part）"两级结构：
 // 来源是用户能理解的一个 IDE/工具，子项是该来源内可单独取舍的一类内容。
-// CollectSelected 按 part ID 过滤；selection 为 nil 或缺 key 时视为选中（向后兼容，
-// 未来新增子项默认纳入，用户取消勾选才显式存 false）。
+// CollectSelected 按 part ID 过滤；selection 为 nil 或缺 key 时视为选中，
+// 用户取消勾选才显式存 false。
 
 // PartInfo 是来源下的一个可勾选子项。
 type PartInfo struct {
@@ -50,12 +50,20 @@ var sources = []sourceMeta{
 	},
 	{
 		id: "codex", title: "Codex (~/.codex)", desc: "配置、规则、代理、提示词、凭据与记忆",
-		parts: map[string]string{"codex.config": "配置与记忆（config.toml、auth.json、rules、agents、prompts、memories）"},
+		parts: map[string]string{
+			partCodexConfig: "配置与凭据（config.toml、auth.json、hooks.json）",
+			partCodexRules:  "规则与指令（AGENTS.md、AGENTS.override.md、rules）",
+			partCodexAgents: "代理与提示词（agents、prompts）",
+			partCodexMemory: "本地记忆（memories、memories_v2）",
+		},
 	},
 	{
 		id: "opencode", title: "OpenCode (~/.config/opencode)", desc: "配置、代理、命令、技能与主题",
 		parts: map[string]string{
-			"opencode.config": "配置与文件（opencode.json、agents、commands、skills、themes）",
+			partOpenCodeConfig:   "配置与客户端（opencode.json、opencode.jsonc、cli.json、service.json）",
+			partOpenCodeRules:    "指令与代理（AGENTS.md、agent、agents）",
+			partOpenCodeCommands: "命令、模式与技能（command、commands、mode、modes、skill、skills）",
+			partOpenCodeThemes:   "主题（themes）",
 		},
 	},
 	{

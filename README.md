@@ -8,7 +8,7 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 
 ## 功能
 
-- **概览首页**：状态横幅按本地 / 云端模式与备份情况切换图标和配色，一键备份；下方三格统计已选内容、本地与云端快照数，并列出配置与快照的落盘位置。
+- **概览首页**：顶部展示工具接入方式与「重新检测」入口；状态横幅按本地 / 云端模式与备份情况切换图标和配色，一键备份；下方三格统计已选内容、本地与云端快照数，并列出配置与快照的落盘位置。
 - **备份内容可选**：「来源 → 子项」两级勾选，默认全选，支持三态全选与逐项展开，选择会持久化；技能内的字体与图片可单独跳过。
 - **本地优先**：无需 WebDAV 即可生成并保留本地快照；之后配置网盘，可在快照列表把仅本地的快照一键上传到云端，无需重新打包。
 - **WebDAV 上传（可选）**：内置坚果云、Koofr、InfiniCLOUD、pCloud（美国 / 欧洲）预设，也可自填地址接入自建 NAS / 其他 WebDAV；IP 或域名、带不带端口、http 与 https 均可，自签名证书可忽略校验。配置完整后可在「设置」页单独开关「云端上传」。
@@ -18,13 +18,13 @@ Go 1.27 + [MyGo](https://github.com/egoist/mygo) native UI，纯 Go 自绘，不
 - **可选加密**：填写加密密钥后，快照以 AES-256-GCM 整体加密（PBKDF2-SHA256 派生），文件名带 `.enc`。
 - **自动备份**：在「设置」页开启后，软件运行期间按 1 / 3 / 6 / 12 / 24 / 72 小时间隔执行，任务冲突时自动跳过。
 - **保留份数**：本地与云端共用同一个份数（1 / 3 / 5 / 10 份，默认 3），备份成功后两侧各清理更旧的快照；不可达的一侧不受影响。
-- **恢复**：备份页顶部以四格概览展示最近备份 / 恢复时间与本地 / 云端快照数；列表合并展示本地与云端快照，图标标识所在位置；下载、写回都有进度，可随时取消；云端快照会缓存到本地，二次恢复不再重复下载。
+- **恢复**：备份页顶部以四格概览展示最近备份 / 恢复时间与本地 / 云端快照数；列表合并展示本地与云端快照，图标标识所在位置，并显示快照大小与备份电脑名；下载、写回都有进度，可随时取消；云端快照会缓存到本地，二次恢复不再重复下载。
 - **自动更新**：可在 GitHub / GitCode 之间切换更新源（默认 GitHub），只比较版本号、同版本不重复提示；更新接口默认匿名访问，普通用户无需任何配置，开发调试或排查接口限流时可设置环境变量 `GITCODE_TOKEN` / `GITHUB_TOKEN`（个人访问令牌，以 `Authorization: Bearer` 携带）；GitHub 下载会在 5 秒内检测连通性与速度，不通或低于 100KB/s 时自动回退到 ghfast.top / gh-proxy.com 镜像（仅 GitHub release 附件，GitCode 不受影响）；下载后校验 SHA256，通过后由辅助进程覆盖 exe 并重启。
 - **托盘图标**：启动后常驻通知栏，左键打开主窗口；右键菜单提供仪表盘、立即备份、开机启动、设置与退出程序。
 - **单实例**：无论原地双击、复制副本还是把 exe 改名，都只运行一个实例；后启动的进程会把已运行的主窗口调到前台后退出。
 - **开机自启**：「设置」页或托盘菜单可开启，登录 Windows 后自动运行（写入当前用户的 Run 键，无需管理员权限；任务管理器里禁用后，软件内的状态会如实显示为关闭）。
 - **关闭到托盘**：「设置」页可切换点关闭按钮时是最小化到托盘还是退出程序，默认退出程序。
-- **技能管理方式自动适配**：按本机安装登记（Windows 卸载项、App Paths 与安装目录中的 `cc-switch.exe` / `magpie.exe`）检测 CC Switch 与 Magpie。仅安装 CC Switch 走 CC Switch 模式，仅安装 Magpie 走 Magpie 模式，两者都未安装沿用通用逻辑；两者同时安装时拦截备份与恢复并提示卸载其一，界面提供「重新检测」。备份与恢复不采集、不重建任何技能软链接，恢复完成后由 CC Switch 或 Magpie 界面同步一次链接补齐。环境变量 `AI_BACKPACK_TOOL_MODE` 可覆盖检测结果（`none` / `ccswitch` / `magpie` / `conflict`，兼容旧值 `both`），主要用于测试与临时切换。
+- **工具接入方式自动适配**：按本机安装登记（Windows 卸载项、App Paths 与安装目录中的 `cc-switch.exe` / `magpie.exe`）检测 CC Switch 与 Magpie。仅安装 CC Switch 走 CC Switch 模式，仅安装 Magpie 走 Magpie 模式，两者都未安装沿用通用逻辑；两者同时安装时拦截备份与恢复并提示卸载其一，界面提供「重新检测」。备份与恢复不采集、不重建任何技能软链接，恢复完成后由 CC Switch 或 Magpie 界面同步一次链接补齐。环境变量 `AI_BACKPACK_TOOL_MODE` 可覆盖检测结果（`none` / `ccswitch` / `magpie` / `conflict`），主要用于测试与临时切换。
 
 ## WebDAV 地址
 
@@ -72,9 +72,9 @@ Magpie 资源库的下载与安装暂存目录 `library/.downloads`、`library/.
 
 Magpie 模式下不展示也不收集「Skills 技能库（`~/.agents/skills`）」与「CC Switch（`~/.cc-switch`）」两个来源，技能真身由「Magpie 资源库」负责，CC Switch 配置表也不导出。
 
-恢复按文件级合并：技能内容不同会覆盖，覆盖前先把整个 `~/.agents/skills` 备份一份；MCP 配置按键级合并，只补入本机没有的服务器，同名服务器保留本机设置；其他文件只补缺失，已存在的本机内容不会被旧快照覆盖。快照内出现白名单之外的路径前缀时直接拒绝，不会写到主目录的其他位置。Magpie 模式下跳过旧快照中的 `agents/skills/*`、`cc-switch/skills/*` 与 `cc-switch/config-tables.json`，不调用 CC Switch 配置表写回；旧 CC Switch 快照里的技能需在 Magpie 中重新安装或手动迁移。
+恢复按文件级合并：技能内容不同会覆盖，覆盖前先把整个 `~/.agents/skills` 备份一份；MCP 配置按键级合并，只补入本机没有的服务器，同名服务器保留本机设置；其他文件只补缺失，已存在的本机内容不会被旧快照覆盖。快照内出现白名单之外的路径前缀时直接拒绝，不会写到主目录的其他位置。Magpie 模式下跳过 `agents/skills/*` 与 `cc-switch/*`（含 CC Switch 技能、设置与配置表），不调用 CC Switch 配置表写回；CC Switch 里的技能需在 Magpie 中重新安装或手动迁移。
 
-技能软链接（Windows 上的目录 junction，如 `~/.claude/skills/*` 指向 `~/.agents/skills/*`）不再被收集或重建，旧快照 `manifest.json` 中遗留的 `links` 字段会被忽略。恢复完成后请打开当前使用的管理工具界面点击一次同步/修复链接：CC Switch 模式在 CC Switch 中同步，Magpie 模式在 Magpie 中触发技能同步。
+技能软链接（Windows 上的目录 junction，如 `~/.claude/skills/*` 指向 `~/.agents/skills/*`）不收集也不重建。恢复完成后请打开当前使用的管理工具界面点击一次同步/修复链接：CC Switch 模式在 CC Switch 中同步，Magpie 模式在 Magpie 中触发技能同步。
 
 ## 数据位置
 
@@ -89,7 +89,7 @@ Magpie 模式下不展示也不收集「Skills 技能库（`~/.agents/skills`）
 
 ```powershell
 python build.py              # 版本号取自 internal/config 的 AppVersion
-python build.py 1.0.8        # 指定版本号
+python build.py 1.0.9        # 指定版本号
 python build.py --fix        # 先 gofmt / goimports 再构建
 python build.py --skip-tests # 跳过单元测试
 python build.py --check      # 只做检查与测试，不产出二进制

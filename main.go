@@ -215,6 +215,7 @@ var (
 	iconCloud  = heroIcon("M2.25 15a4.5 4.5 0 0 0 4.5 4.5H18a3.75 3.75 0 0 0 1.332-7.257 3 3 0 0 0-3.758-3.848 5.25 5.25 0 0 0-10.233 2.33A4.502 4.502 0 0 0 2.25 15Z")
 	iconLaptop = heroIcon("M9 17.25v1.007a3 3 0 0 1-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0 1 15 18.257V17.25m6-12V15a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 15V5.25m18 0A2.25 2.25 0 0 0 18.75 3H5.25A2.25 2.25 0 0 0 3 5.25m18 0V12a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 12V5.25")
 	iconShield = heroIcon("M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z")
+	iconLink   = heroIcon("M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244")
 )
 
 func knownProvider(p string) bool {
@@ -261,6 +262,7 @@ type app struct {
 	keepLabel string                           // 快照保留份数（本地与云端共用，下拉绑定）
 
 	localSnapshots  []string
+	localInfos      map[string]appservice.LocalSnapshotInfo // 本地快照文件名 -> 设备与大小
 	remoteSnapshots []appservice.RemoteSnapshot
 	snapshotDir     string // 实际使用的本地快照目录（含自定义目录）
 	remoteErr       string // 云端列表拉取失败的说明，在快照卡片内联显示
@@ -564,39 +566,22 @@ func card(c *ui.Context, fn func()) {
 		Background(t.Background).Border(1, t.Border).Children(fn)
 }
 
-// toolModeCard 展示当前技能管理方式与安装检测结果，并提供“重新检测”入口。
-// 同时安装 CC Switch 与 Magpie 时在这里提示冲突并要求卸载其一。
+// toolModeCard 只在概览页展示本机工具的接入方式与“重新检测”入口。
+// 文案与状态基调由 toolmode 包集中提供，这里只负责映射主题色。
 func (a *app) toolModeCard(c *ui.Context) {
 	t := c.Theme()
-	color := t.Accent
-	switch a.mode {
-	case toolmode.ModeConflict:
+	color := t.TextMuted
+	switch a.mode.Tone() {
+	case toolmode.ToneActive:
+		color = t.Accent
+	case toolmode.ToneDanger:
 		color = t.Danger
-	case toolmode.ModeNone:
-		color = t.TextMuted
 	}
 	card(c, func() {
-		ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(8).Children(func() {
-				accentBar(c)
-				ui.Text(c, "技能管理方式").Bold()
-			})
+		statusBanner(c, iconLink, color, "工具接入方式", a.mode.Summary(), func() {
 			statusBadge(c, a.mode.Label(), color)
 			ui.Button(c, "重新检测").Disabled(a.busy).OnClick(a.refreshToolMode)
 		})
-		switch a.mode {
-		case toolmode.ModeConflict:
-			noticePanel(c, toolmode.ConflictMessage(), t.Danger)
-		case toolmode.ModeCCSwitch:
-			ui.Text(c, "按 CC Switch 方式备份与恢复；技能软链接由 CC Switch 界面同步/修复生成。恢复后请打开 CC Switch 点击一次同步/修复链接。").
-				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
-		case toolmode.ModeMagpie:
-			ui.Text(c, "按 Magpie 方式备份与恢复：不收集/恢复 agents 与 CC Switch 来源；技能软链接由 Magpie 同步生成。恢复后请在 Magpie 中触发一次技能同步。").
-				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
-		default:
-			ui.Text(c, "未检测到 CC Switch 或 Magpie，按通用规则备份与恢复。").
-				FontSize(t.FontSize - 2).TextColor(t.TextMuted)
-		}
 	})
 }
 
@@ -645,7 +630,7 @@ func (a *app) refreshToolMode() {
 	if a.mode == toolmode.ModeConflict {
 		a.toast("检测到安装冲突，请卸载其中一个后重新检测。")
 	} else {
-		a.toast("已切换为 " + a.mode.Label() + "。")
+		a.toast("当前接入方式：" + a.mode.Label() + "。")
 	}
 	a.win.Invalidate()
 }
@@ -972,7 +957,6 @@ func (a *app) formCard(c *ui.Context) {
 
 // overviewPage 是首页：一眼看清备份状态，并给出下一步动作。
 func (a *app) overviewPage(c *ui.Context) {
-	t := c.Theme()
 	a.pageHeader(c, "概览", "本机 AI 配置的备份状态")
 	a.toolModeCard(c)
 
@@ -982,15 +966,7 @@ func (a *app) overviewPage(c *ui.Context) {
 	// 状态横幅：图标与文案同源，状态色贯穿图标、底纹与徽标；操作按钮单独一行。
 	statusIcon, statusColor := a.overviewStatusStyle(c, configured)
 	card(c, func() {
-		ui.Row(c).Fill().AlignItems(ui.Center).Gap(14).Children(func() {
-			ui.Box(c).Size(48, 48).Radius(t.Radius + 2).Background(statusColor.Alpha(0.12)).
-				Center().Children(func() {
-				ui.Icon(c, statusIcon).FontSize(24).TextColor(statusColor)
-			})
-			ui.Column(c).Grow(1).Gap(4).MinWidth(0).Children(func() {
-				ui.Text(c, title).FontSize(17).Bold()
-				ui.Text(c, desc).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
-			})
+		statusBanner(c, statusIcon, statusColor, title, desc, func() {
 			a.webdavPill(c, configured)
 		})
 		ui.Divider(c)
@@ -1105,6 +1081,25 @@ func fieldHint(c *ui.Context, text string) {
 	}
 	t := c.Theme()
 	ui.Text(c, text).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+}
+
+// statusBanner 是带主题色图标块、标题说明列与右侧附加内容的横向状态行，
+// 供工具接入方式与备份状态两处共用同一套视觉结构。
+func statusBanner(c *ui.Context, icon *ui.SVG, color ui.Color, title, desc string, trailing func()) {
+	t := c.Theme()
+	ui.Row(c).Fill().AlignItems(ui.Center).Gap(14).Children(func() {
+		ui.Box(c).Size(48, 48).Radius(t.Radius + 2).Background(color.Alpha(0.12)).
+			Center().Children(func() {
+			ui.Icon(c, icon).FontSize(24).TextColor(color)
+		})
+		ui.Column(c).Grow(1).Gap(4).MinWidth(0).Children(func() {
+			ui.Text(c, title).FontSize(17).Bold()
+			ui.Text(c, desc).FontSize(t.FontSize - 2).TextColor(t.TextMuted)
+		})
+		if trailing != nil {
+			trailing()
+		}
+	})
 }
 
 // statusBadge 是 MyGo 的胶囊徽标：正常用主题强调色，异常用危险色。
@@ -1260,7 +1255,6 @@ func sourceChip(c *ui.Context, name string) {
 // 自动备份策略在「设置」页配置，本页只负责手动生成与恢复。
 func (a *app) backupPage(c *ui.Context) {
 	a.pageHeader(c, "备份与恢复", "生成新快照、恢复历史版本")
-	a.toolModeCard(c)
 
 	a.backupStatsCard(c)
 	a.snapshotsCard(c)
@@ -1356,7 +1350,6 @@ func (a *app) snapshotsCard(c *ui.Context) {
 // sourcesPage 是「备份内容」页。
 func (a *app) sourcesPage(c *ui.Context) {
 	a.pageHeader(c, "备份内容", "选择快照里要包含哪些工具与 IDE 配置")
-	a.toolModeCard(c)
 	a.sourcesCard(c)
 }
 
@@ -1872,7 +1865,7 @@ func (a *app) snapshotRowView(c *ui.Context, r snapshotRow) {
 				ui.Text(c, snapshotTitle(r.name)).SingleLine()
 				statusBadge(c, r.location(), color)
 			})
-			if m := strings.Join(strings.Fields(r.meta), " · "); m != "" {
+			if m := r.meta(); m != "" {
 				ui.Text(c, m).FontSize(t.FontSize - 2).TextColor(t.TextMuted).SingleLine()
 			}
 		})
@@ -1961,9 +1954,23 @@ const (
 // snapshotRow 是合并后快照列表的一行。
 type snapshotRow struct {
 	name      string
-	meta      string
+	size      string
+	device    string
 	hasLocal  bool
 	hasRemote bool
+}
+
+// meta 返回快照卡片第二行：大小与生成设备，缺项自动省略。
+// 大小本身已是不带空格的紧凑格式，这里只负责与设备名之间的分隔。
+func (r snapshotRow) meta() string {
+	parts := make([]string, 0, 2)
+	if r.size != "" {
+		parts = append(parts, r.size)
+	}
+	if r.device != "" {
+		parts = append(parts, r.device)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // scope 返回删除确认框用的范围标记。
@@ -1999,17 +2006,23 @@ func (a *app) mergedSnapshotRows() []snapshotRow {
 	for _, s := range remotes {
 		rows = append(rows, snapshotRow{
 			name:      s.Name,
-			meta:      s.Size,
+			size:      s.Size,
+			device:    s.Device,
 			hasRemote: true,
 		})
 		idx[s.Name] = &rows[len(rows)-1]
 	}
 	for _, name := range a.localSnapshots {
+		info := a.localInfos[name]
 		if r, ok := idx[name]; ok {
 			r.hasLocal = true
+			// 旧远端快照可能没有设备名旁文件，用本地清单补上。
+			if r.device == "" {
+				r.device = info.Device
+			}
 			continue
 		}
-		rows = append(rows, snapshotRow{name: name, hasLocal: true})
+		rows = append(rows, snapshotRow{name: name, size: info.Size, device: info.Device, hasLocal: true})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].name > rows[j].name })
 	return rows
@@ -3251,19 +3264,20 @@ func (a *app) cancelRestoreView(c *ui.Context) {
 }
 
 // formatBytes 把字节数转成易读大小，用于更新下载进度。
+// 与快照列表的 formatSize 保持一致：单位与数字之间不留空格。
 func formatBytes(n int64) string {
 	const unit = 1024
 	if n < unit {
-		return fmt.Sprintf("%d B", n)
+		return fmt.Sprintf("%dB", n)
 	}
 	v := float64(n)
 	for _, u := range []string{"KB", "MB", "GB"} {
 		v /= unit
 		if v < unit {
-			return fmt.Sprintf("%.1f %s", v, u)
+			return fmt.Sprintf("%.1f%s", v, u)
 		}
 	}
-	return fmt.Sprintf("%.1f TB", v/unit)
+	return fmt.Sprintf("%.1fTB", v/unit)
 }
 
 // afterBackupReload 在备份/恢复完成后把磁盘配置同步回 a.cfg。须在主线程调用。
@@ -3453,8 +3467,7 @@ func (a *app) loadSources() {
 }
 
 // allSelectedFromCfg 结合配置的显式取消项，构建全部 part 的选中表。
-// 与 backup 包的子项选择语义一致：缺 key 视为纳入，只有显式 false 才排除；
-// 否则升级后新增的来源会在旧配置上默认变成未勾选。
+// 与 backup 包的子项选择语义一致：缺 key 视为选中，只有显式 false 才排除。
 func allSelectedFromCfg(cfg *config.Config, infos []appservice.SourceSelectionInfo) map[string]bool {
 	m := make(map[string]bool)
 	for _, s := range infos {
@@ -3467,12 +3480,36 @@ func allSelectedFromCfg(cfg *config.Config, infos []appservice.SourceSelectionIn
 }
 
 // refreshLocal 在主线程刷新本地快照列表。
+// 设备名与大小只在快照首次出现时读一次清单，后续刷新复用缓存，避免反复解密。
 func (a *app) refreshLocal() {
 	names, err := a.svc.ListLocalSnapshots()
 	if err != nil {
 		a.localSnapshots = nil
+		a.localInfos = nil
 		return
 	}
+	var missing []string
+	for _, name := range names {
+		if _, ok := a.localInfos[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		if a.localInfos == nil {
+			a.localInfos = make(map[string]appservice.LocalSnapshotInfo, len(names))
+		}
+		for name, info := range a.svc.LocalSnapshotInfos(missing) {
+			a.localInfos[name] = info
+		}
+	}
+	// 清理已删除快照的缓存，避免目录长期使用后缓存只增不减。
+	infos := make(map[string]appservice.LocalSnapshotInfo, len(names))
+	for _, name := range names {
+		if info := a.localInfos[name]; info.Device != "" || info.Size != "" {
+			infos[name] = info
+		}
+	}
+	a.localInfos = infos
 	a.localSnapshots = names
 	a.win.Invalidate()
 }

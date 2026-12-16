@@ -154,6 +154,16 @@ const (
 	partAgentsSkills = "agents.skills"
 	partSSH          = "ssh.config"
 
+	// Codex 与 OpenCode 的子项 ID 由规则与来源元信息共用，避免字符串漂移。
+	partCodexConfig      = "codex.config"
+	partCodexRules       = "codex.rules"
+	partCodexAgents      = "codex.agents"
+	partCodexMemory      = "codex.memory"
+	partOpenCodeConfig   = "opencode.config"
+	partOpenCodeRules    = "opencode.rules"
+	partOpenCodeCommands = "opencode.commands"
+	partOpenCodeThemes   = "opencode.themes"
+
 	// Magpie 的目录与子项 ID 同样由规则与来源元信息共用，避免字符串漂移。
 	magpieDir           = ".config/magpie"
 	partMagpieProviders = "magpie.providers"
@@ -187,17 +197,17 @@ var rules = []sourceRule{
 	{src: ".claude/workflows", dst: "claude/workflows", part: "claude.commands"},
 
 	// Codex：CODEX_HOME（默认 ~/.codex）。
-	{src: ".codex/AGENTS.md", dst: "codex/AGENTS.md", part: "codex.config"},
-	{src: ".codex/AGENTS.override.md", dst: "codex/AGENTS.override.md", part: "codex.config"},
-	{src: ".codex/config.toml", dst: "codex/config.toml", part: "codex.config"},
-	{src: ".codex/auth.json", dst: "codex/auth.json", part: "codex.config"},
-	{src: ".codex/hooks.json", dst: "codex/hooks.json", part: "codex.config"},
-	{src: ".codex/rules", dst: "codex/rules", part: "codex.config"},
-	{src: ".codex/agents", dst: "codex/agents", part: "codex.config"},
-	{src: ".codex/prompts", dst: "codex/prompts", part: "codex.config"},
+	{src: ".codex/config.toml", dst: "codex/config.toml", part: partCodexConfig},
+	{src: ".codex/auth.json", dst: "codex/auth.json", part: partCodexConfig},
+	{src: ".codex/hooks.json", dst: "codex/hooks.json", part: partCodexConfig},
+	{src: ".codex/AGENTS.md", dst: "codex/AGENTS.md", part: partCodexRules},
+	{src: ".codex/AGENTS.override.md", dst: "codex/AGENTS.override.md", part: partCodexRules},
+	{src: ".codex/rules", dst: "codex/rules", part: partCodexRules},
+	{src: ".codex/agents", dst: "codex/agents", part: partCodexAgents},
+	{src: ".codex/prompts", dst: "codex/prompts", part: partCodexAgents},
 	// 本地记忆可能是 memories/（v1）或 memories_v2/（新装默认）。
-	{src: ".codex/memories", dst: "codex/memories", part: "codex.config"},
-	{src: ".codex/memories_v2", dst: "codex/memories_v2", part: "codex.config"},
+	{src: ".codex/memories", dst: "codex/memories", part: partCodexMemory},
+	{src: ".codex/memories_v2", dst: "codex/memories_v2", part: partCodexMemory},
 
 	// Hermes：配置、凭据、技能、定时任务与长期记忆。
 	{src: ".hermes/config.yaml", dst: "hermes/config.yaml", part: "hermes.config"},
@@ -210,21 +220,21 @@ var rules = []sourceRule{
 	{src: ".hermes/memories", dst: "hermes/memories", part: "hermes.memory"},
 
 	// OpenCode：~/.config/opencode/（OPENCODE_CONFIG_DIR 可改写）。
-	{src: ".config/opencode/AGENTS.md", dst: "opencode/AGENTS.md", part: "opencode.config"},
-	{src: ".config/opencode/opencode.json", dst: "opencode/opencode.json", part: "opencode.config"},
-	{src: ".config/opencode/opencode.jsonc", dst: "opencode/opencode.jsonc", part: "opencode.config"},
-	{src: ".config/opencode/cli.json", dst: "opencode/cli.json", part: "opencode.config"},
-	{src: ".config/opencode/service.json", dst: "opencode/service.json", part: "opencode.config"},
+	{src: ".config/opencode/opencode.json", dst: "opencode/opencode.json", part: partOpenCodeConfig},
+	{src: ".config/opencode/opencode.jsonc", dst: "opencode/opencode.jsonc", part: partOpenCodeConfig},
+	{src: ".config/opencode/cli.json", dst: "opencode/cli.json", part: partOpenCodeConfig},
+	{src: ".config/opencode/service.json", dst: "opencode/service.json", part: partOpenCodeConfig},
+	{src: ".config/opencode/AGENTS.md", dst: "opencode/AGENTS.md", part: partOpenCodeRules},
 	// 单数与复数两种目录名都被官方发现逻辑读取。
-	{src: ".config/opencode/agent", dst: "opencode/agent", part: "opencode.config"},
-	{src: ".config/opencode/agents", dst: "opencode/agents", part: "opencode.config"},
-	{src: ".config/opencode/command", dst: "opencode/command", part: "opencode.config"},
-	{src: ".config/opencode/commands", dst: "opencode/commands", part: "opencode.config"},
-	{src: ".config/opencode/mode", dst: "opencode/mode", part: "opencode.config"},
-	{src: ".config/opencode/modes", dst: "opencode/modes", part: "opencode.config"},
-	{src: ".config/opencode/skill", dst: "opencode/skill", part: "opencode.config"},
-	{src: ".config/opencode/skills", dst: "opencode/skills", part: "opencode.config"},
-	{src: ".config/opencode/themes", dst: "opencode/themes", part: "opencode.config"},
+	{src: ".config/opencode/agent", dst: "opencode/agent", part: partOpenCodeRules},
+	{src: ".config/opencode/agents", dst: "opencode/agents", part: partOpenCodeRules},
+	{src: ".config/opencode/command", dst: "opencode/command", part: partOpenCodeCommands},
+	{src: ".config/opencode/commands", dst: "opencode/commands", part: partOpenCodeCommands},
+	{src: ".config/opencode/mode", dst: "opencode/mode", part: partOpenCodeCommands},
+	{src: ".config/opencode/modes", dst: "opencode/modes", part: partOpenCodeCommands},
+	{src: ".config/opencode/skill", dst: "opencode/skill", part: partOpenCodeCommands},
+	{src: ".config/opencode/skills", dst: "opencode/skills", part: partOpenCodeCommands},
+	{src: ".config/opencode/themes", dst: "opencode/themes", part: partOpenCodeThemes},
 
 	// ZCode：~/.zcode/（storage.dir 默认值）。
 	{src: ".zcode/AGENTS.md", dst: "zcode/AGENTS.md", part: "zcode.config"},

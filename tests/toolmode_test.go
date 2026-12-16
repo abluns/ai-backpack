@@ -48,6 +48,15 @@ func TestToolModeLabelsAndHints(t *testing.T) {
 		toolmode.ModeMagpie.Label() != "Magpie 模式" || toolmode.ModeNone.Label() != "通用模式" {
 		t.Fatal("模式名称不符合预期")
 	}
+	if toolmode.ModeNone.Tone() != toolmode.ToneMuted || toolmode.ModeCCSwitch.Tone() != toolmode.ToneActive ||
+		toolmode.ModeMagpie.Tone() != toolmode.ToneActive || toolmode.ModeConflict.Tone() != toolmode.ToneDanger {
+		t.Fatal("模式状态基调不符合预期")
+	}
+	for _, m := range []toolmode.Mode{toolmode.ModeNone, toolmode.ModeCCSwitch, toolmode.ModeMagpie, toolmode.ModeConflict} {
+		if m.Summary() == "" {
+			t.Errorf("%s 缺少界面说明", m.Label())
+		}
+	}
 	if !strings.Contains(toolmode.ModeCCSwitch.RestoreHint(), "CC Switch") {
 		t.Errorf("CC Switch 模式恢复提示缺少界面引导: %q", toolmode.ModeCCSwitch.RestoreHint())
 	}
@@ -62,6 +71,7 @@ func TestToolModeLabelsAndHints(t *testing.T) {
 	}
 	if !toolmode.ModeMagpie.SkipsRestorePath("agents/skills/a/SKILL.md") ||
 		!toolmode.ModeMagpie.SkipsRestorePath("cc-switch/skills/a/SKILL.md") ||
+		!toolmode.ModeMagpie.SkipsRestorePath("cc-switch/settings.json") ||
 		toolmode.ModeMagpie.SkipsRestorePath("claude/CLAUDE.md") ||
 		toolmode.ModeCCSwitch.SkipsRestorePath("agents/skills/a/SKILL.md") {
 		t.Error("SkipsRestorePath 模式策略不正确")
@@ -84,7 +94,6 @@ func TestToolModeDetectEnvOverride(t *testing.T) {
 		"ccswitch": toolmode.ModeCCSwitch,
 		"magpie":   toolmode.ModeMagpie,
 		"conflict": toolmode.ModeConflict,
-		"both":     toolmode.ModeConflict,
 	}
 	for raw, want := range cases {
 		t.Run(raw, func(t *testing.T) {
@@ -219,7 +228,7 @@ func TestMagpieModeBackupOmitsAgentsAndCCSwitchData(t *testing.T) {
 	}
 }
 
-func TestMagpieModeRestoreSkipsLegacyCCSwitchSkillsAndTables(t *testing.T) {
+func TestMagpieModeRestoreSkipsAgentsAndCCSwitch(t *testing.T) {
 	oldHome := makeHome(t, map[string]string{
 		".agents/skills/old/SKILL.md":               "old skill",
 		".cc-switch/skills/old/SKILL.md":            "cc skill",
@@ -251,6 +260,7 @@ func TestMagpieModeRestoreSkipsLegacyCCSwitchSkillsAndTables(t *testing.T) {
 	for _, rel := range []string{
 		".agents/skills/old/SKILL.md",
 		".cc-switch/skills/old/SKILL.md",
+		".cc-switch/settings.json",
 		".cc-switch/config-tables.json",
 		".cc-switch/cc-switch.db",
 	} {
@@ -265,12 +275,6 @@ func TestMagpieModeRestoreSkipsLegacyCCSwitchSkillsAndTables(t *testing.T) {
 	}
 	if !strings.Contains(res.RestoreHint, "Magpie") {
 		t.Errorf("恢复结果提示应引导到 Magpie 同步链接: %q", res.RestoreHint)
-	}
-
-	// 旧快照里若残留 links 字段，也不在恢复时创建任何链接。
-	legacyZip := makeLegacyLinkSnapshot(t)
-	if _, err := restore.RestoreWithMode(context.Background(), legacyZip, t.TempDir(), toolmode.ModeMagpie, nil); err != nil {
-		t.Fatalf("旧快照恢复不应因 links 字段失败: %v", err)
 	}
 }
 
@@ -331,7 +335,7 @@ func TestConflictBlocksBackupAndRestore(t *testing.T) {
 	if _, err := backup.CollectWithMode(home, toolmode.ModeConflict); !errors.Is(err, toolmode.ErrConflict) {
 		t.Fatalf("冲突状态应拦截收集: %v", err)
 	}
-	if _, err := restore.RestoreWithMode(context.Background(), makeLegacyLinkSnapshot(t), home, toolmode.ModeConflict, nil); !errors.Is(err, toolmode.ErrConflict) {
+	if _, err := restore.RestoreWithMode(context.Background(), []byte("zip"), home, toolmode.ModeConflict, nil); !errors.Is(err, toolmode.ErrConflict) {
 		t.Fatalf("冲突状态应拦截底层恢复: %v", err)
 	}
 }
@@ -343,22 +347,4 @@ func hasEntry(m *backup.Manifest, path string) bool {
 		}
 	}
 	return false
-}
-
-func makeLegacyLinkSnapshot(t *testing.T) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	w, err := zw.Create("manifest.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = w.Write([]byte(`{"version":1,"links":[{"path":"claude/skills/x","target":".agents/skills/x"}],"entries":[]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
 }

@@ -6,7 +6,7 @@ import (
 )
 
 // ModeEnvVar 可覆盖安装检测结果，主要用于测试与临时切换：
-// none / ccswitch / magpie / conflict（或 both）。为空时读取真实安装登记。
+// none / ccswitch / magpie / conflict。为空时读取真实安装登记。
 const ModeEnvVar = "AI_BACKPACK_TOOL_MODE"
 
 // Detect 返回当前机器的安装检测结果。
@@ -38,7 +38,7 @@ func detectFromModeEnv() (Status, bool) {
 		return Status{CCSwitch: true}, true
 	case string(ModeMagpie):
 		return Status{Magpie: true}, true
-	case string(ModeConflict), "both":
+	case string(ModeConflict):
 		return Status{CCSwitch: true, Magpie: true}, true
 	default:
 		return Status{}, false

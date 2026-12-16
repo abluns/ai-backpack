@@ -62,7 +62,7 @@ func Restore(ctx context.Context, zipData []byte, home string, onProgress func(d
 }
 
 // RestoreWithMode 按技能管理模式把快照写回 home 目录。
-// 不再重建目录链接；Magpie 模式跳过旧快照中的 agents/skills 与 cc-switch 技能及配置表。
+// 不重建目录链接；Magpie 模式跳过 agents/skills 与 cc-switch 路径及配置表。
 func RestoreWithMode(ctx context.Context, zipData []byte, home string, mode toolmode.Mode,
 	onProgress func(done, total int)) (*Result, error) {
 	mode = toolmode.Normalize(mode)
@@ -89,7 +89,6 @@ func RestoreWithMode(ctx context.Context, zipData []byte, home string, mode tool
 	}
 
 	// 过滤待恢复条目：不含 manifest.json 本身；配置表导出文件由 ccswitch.Import 写回。
-	// 旧快照 manifest 里的 links 字段会被忽略，任何目录链接都不再重建。
 	entries := make([]backup.Entry, 0, len(manifest.Entries))
 	for _, e := range manifest.Entries {
 		if e.Path == "manifest.json" {

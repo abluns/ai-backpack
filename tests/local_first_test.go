@@ -2,11 +2,13 @@ package tests
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -37,13 +39,14 @@ func prepareHome(t *testing.T) string {
 type uploadServer struct {
 	mu      sync.Mutex
 	paths   []string
+	bodies  map[string][]byte
 	deleted []string
 	status  int
 }
 
 func newUploadServer(t *testing.T, status int) (*httptest.Server, *uploadServer) {
 	t.Helper()
-	rec := &uploadServer{status: status}
+	rec := &uploadServer{status: status, bodies: make(map[string][]byte)}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec.mu.Lock()
 		defer rec.mu.Unlock()
@@ -54,7 +57,11 @@ func newUploadServer(t *testing.T, status int) (*httptest.Server, *uploadServer)
 			dir := strings.TrimRight(r.URL.Path, "/") + "/"
 			for _, p := range rec.paths {
 				if strings.HasPrefix(p, dir) {
-					fmt.Fprintf(&b, `<D:response><D:href>%s</D:href><D:propstat><D:prop><D:getcontentlength>1</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`, p)
+					size := int64(1)
+					if body, ok := rec.bodies[p]; ok {
+						size = int64(len(body))
+					}
+					fmt.Fprintf(&b, `<D:response><D:href>%s</D:href><D:propstat><D:prop><D:getcontentlength>%d</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`, p, size)
 				}
 			}
 			b.WriteString(`</D:multistatus>`)
@@ -62,14 +69,24 @@ func newUploadServer(t *testing.T, status int) (*httptest.Server, *uploadServer)
 			w.WriteHeader(http.StatusMultiStatus)
 			_, _ = io.WriteString(w, b.String())
 		case "MKCOL", "PUT":
-			if r.Method == "PUT" && rec.status < 400 {
+			if r.Method == "PUT" {
+				body, _ := io.ReadAll(r.Body)
+				if rec.status >= 400 {
+					w.WriteHeader(rec.status)
+					return
+				}
 				rec.add(r.URL.Path)
-			}
-			if rec.status >= 400 {
-				w.WriteHeader(rec.status)
-				return
+				rec.bodies[r.URL.Path] = body
 			}
 			w.WriteHeader(http.StatusCreated)
+		case "GET":
+			body, ok := rec.bodies[r.URL.Path]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(body)
 		case "DELETE":
 			rec.remove(r.URL.Path)
 			w.WriteHeader(http.StatusNoContent)
@@ -111,10 +128,31 @@ func (s *uploadServer) seed(paths ...string) {
 	}
 }
 
+// uploaded 只返回快照文件路径；设备名旁文件由独立断言检查，不参与快照计数。
 func (s *uploadServer) uploaded() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.paths))
+	for _, p := range s.paths {
+		if appservice.ValidSnapshotName(path.Base(p)) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// uploadedAll 返回全部 PUT 路径，含快照与旁文件。
+func (s *uploadServer) uploadedAll() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return append([]string(nil), s.paths...)
+}
+
+// body 返回指定远端路径最近一次 PUT 的内容。
+func (s *uploadServer) body(remotePath string) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]byte(nil), s.bodies[remotePath]...)
 }
 
 func (s *uploadServer) removed() []string {
@@ -275,6 +313,76 @@ func TestUploadSnapshotsAfterLateConfig(t *testing.T) {
 	got := rec.uploaded()
 	if len(got) != 1 || !strings.HasSuffix(got[0], names[0]) {
 		t.Fatalf("云端收到的路径 = %v, 期望以 %q 结尾", got, names[0])
+	}
+}
+
+// 上传快照时同时写入设备名旁文件；远端列表应能读回设备，且大小保持紧凑格式。
+func TestSnapshotMetaAndRemoteDevice(t *testing.T) {
+	prepareHome(t)
+	srv, rec := newUploadServer(t, http.StatusCreated)
+	if err := config.Save(&config.Config{
+		Remote: config.Remote{URL: srv.URL + "/dav/", Username: "u", Password: "p"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	a := appservice.NewApp()
+	res, err := a.Backup()
+	if err != nil {
+		t.Fatalf("备份: %v", err)
+	}
+	metaPath := "/dav/ai-backpack/" + res.Filename + ".meta.json"
+	body := rec.body(metaPath)
+	if len(body) == 0 {
+		t.Fatalf("缺少设备名旁文件: %v", rec.uploadedAll())
+	}
+	var meta struct {
+		Device string `json:"device"`
+	}
+	if err := json.Unmarshal(body, &meta); err != nil {
+		t.Fatalf("解析旁文件: %v", err)
+	}
+	host, _ := os.Hostname()
+	if meta.Device != host {
+		t.Fatalf("旁文件设备 = %q, 期望 %q", meta.Device, host)
+	}
+
+	list, err := a.ListRemoteSnapshots()
+	if err != nil {
+		t.Fatalf("列出远端快照: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("远端快照 = %+v", list)
+	}
+	if list[0].Device != host {
+		t.Fatalf("远端列表设备 = %q, 期望 %q", list[0].Device, host)
+	}
+	if strings.ContainsAny(list[0].Size, " ·") {
+		t.Fatalf("大小应紧凑显示，实际 %q", list[0].Size)
+	}
+}
+
+// 本地快照的设备名与大小从清单和文件读取，供快照列表显示。
+func TestLocalSnapshotInfos(t *testing.T) {
+	prepareHome(t)
+	a := appservice.NewApp()
+	if _, err := a.Backup(); err != nil {
+		t.Fatalf("备份: %v", err)
+	}
+	names, err := a.ListLocalSnapshots()
+	if err != nil || len(names) != 1 {
+		t.Fatalf("本地快照 = %v, err=%v", names, err)
+	}
+	host, _ := os.Hostname()
+	info, ok := a.LocalSnapshotInfos(names)[names[0]]
+	if !ok {
+		t.Fatalf("缺少本地快照信息: %v", names)
+	}
+	if info.Device != host {
+		t.Fatalf("本地设备 = %q, 期望 %q", info.Device, host)
+	}
+	if info.Size == "" || strings.ContainsAny(info.Size, " ·") {
+		t.Fatalf("本地大小应紧凑显示，实际 %q", info.Size)
 	}
 }
 

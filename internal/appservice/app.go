@@ -2,6 +2,7 @@ package appservice
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/abluns/ai-backpack/internal/backup"
@@ -358,12 +360,56 @@ func uploadToRemote(ctx context.Context, cfg *config.Config, name string, data [
 }
 
 // uploadOne 把一份数据上传到已建好的远端目录下；上传失败的提示文案在此统一。
+// 快照上传成功后再写一份设备名旁文件；旁文件失败不影响快照本身。
 func uploadOne(ctx context.Context, client *webdav.Client, remoteDir, name string, data []byte,
 	onProgress func(done, total int64)) error {
 	if err := client.UploadContextProgress(ctx, remoteDir+"/"+name, data, onProgress); err != nil {
 		return fmt.Errorf("上传云端失败: %w", err)
 	}
+	uploadSnapshotMeta(ctx, client, remoteDir, name)
 	return nil
+}
+
+// snapshotMetaName 是快照设备名旁文件的远端文件名。用 .json 结尾，
+// ValidSnapshotName 会把它与真正的快照区分开。
+func snapshotMetaName(name string) string {
+	return name + ".meta.json"
+}
+
+// snapshotMeta 是快照旁文件的内容：记录生成这份快照的电脑名。
+type snapshotMeta struct {
+	Device string `json:"device"`
+}
+
+// uploadSnapshotMeta 在上传快照后写入设备名旁文件。这是尽力而为的附带信息：
+// 失败只意味着其他电脑看不到设备名，不影响快照可用性。
+func uploadSnapshotMeta(ctx context.Context, client *webdav.Client, remoteDir, name string) {
+	device, err := os.Hostname()
+	device = strings.TrimSpace(device)
+	if err != nil || device == "" {
+		return
+	}
+	data, err := json.Marshal(snapshotMeta{Device: device})
+	if err != nil {
+		return
+	}
+	_ = client.UploadContextProgress(ctx, remoteDir+"/"+snapshotMetaName(name), data, nil)
+}
+
+// readRemoteDevice 读取远端快照旁文件里的设备名；没有旁文件或读取失败时返回空。
+// 旁文件很小，但慢网盘仍可能卡住，因此给单次请求设上限。
+func readRemoteDevice(client *webdav.Client, remoteDir, name string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	data, err := client.DownloadContext(ctx, remoteDir+"/"+snapshotMetaName(name))
+	if err != nil {
+		return ""
+	}
+	var meta snapshotMeta
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(meta.Device)
 }
 
 // uploadLocalMirror 把本地已有快照上传到云端。云端已存在时也直接覆盖上传，
@@ -499,6 +545,8 @@ func pruneRemoteSnapshots(client *webdav.Client, remoteDir string, keep int, pro
 		if err := client.Delete(remoteDir + "/" + name); err != nil {
 			continue
 		}
+		// 旁文件跟随快照删除，失败不影响快照清理。
+		_ = client.Delete(remoteDir + "/" + snapshotMetaName(name))
 		removed++
 		remove--
 	}
@@ -536,9 +584,11 @@ type RemoteSnapshot struct {
 	Name         string `json:"name"`
 	Size         string `json:"size"`
 	LastModified string `json:"lastModified"`
+	Device       string `json:"device,omitempty"`
 }
 
-// ListRemoteSnapshots 列出远端快照。
+// ListRemoteSnapshots 列出远端快照，并尽力补上生成设备的名称。
+// 设备名来自上传时写入的旁文件；旧快照没有旁文件时 Device 为空。
 func (a *App) ListRemoteSnapshots() ([]RemoteSnapshot, error) {
 	cfg, err := config.LoadOrCreate()
 	if err != nil {
@@ -553,15 +603,47 @@ func (a *App) ListRemoteSnapshots() ([]RemoteSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
+	metaFiles := make(map[string]bool, len(files))
+	for _, f := range files {
+		if name, ok := snapshotNameFromMeta(f.Name); ok {
+			metaFiles[name] = true
+		}
+	}
 	var out []RemoteSnapshot
 	for _, f := range files {
-		if !strings.HasPrefix(f.Name, config.SnapshotPrefix) {
+		if !ValidSnapshotName(f.Name) {
 			continue
 		}
 		out = append(out, RemoteSnapshot{Name: f.Name, Size: formatSize(f.Size), LastModified: f.LastModified})
 	}
+	// 旁文件是独立的小对象，并发读取避免逐份排队拖慢慢网盘。
+	const workers = 4
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i := range out {
+		if !metaFiles[out[i].Name] {
+			continue
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			out[i].Device = readRemoteDevice(client, remoteDir, out[i].Name)
+		}(i)
+	}
+	wg.Wait()
 	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
 	return out, nil
+}
+
+// snapshotNameFromMeta 从旁文件名反推快照名；不是旁文件时返回 false。
+func snapshotNameFromMeta(meta string) (string, bool) {
+	name, ok := strings.CutSuffix(meta, ".meta.json")
+	if !ok || !ValidSnapshotName(name) {
+		return "", false
+	}
+	return name, true
 }
 
 // UploadSyncResult 是上传本地快照的结果。
@@ -859,6 +941,38 @@ func (a *App) ListLocalSnapshots() ([]string, error) {
 	return out, nil
 }
 
+// LocalSnapshotInfo 是本地快照的展示信息：生成设备与文件大小。
+type LocalSnapshotInfo struct {
+	Device string `json:"device"`
+	Size   string `json:"size"`
+}
+
+// LocalSnapshotInfos 读取本地快照的生成设备名与大小，供快照列表展示。
+// 设备名来自快照清单；读取、解密或解析失败的快照直接跳过，列表展示不受影响。
+func (a *App) LocalSnapshotInfos(names []string) map[string]LocalSnapshotInfo {
+	cfg, dir, err := loadSnapshotDir()
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]LocalSnapshotInfo, len(names))
+	for _, name := range names {
+		if !ValidSnapshotName(name) {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		info := LocalSnapshotInfo{Size: formatSize(int64(len(data)))}
+		if parsed, err := peekData(data, cfg.EncryptionKey); err == nil {
+			info.Device = strings.TrimSpace(parsed.Device)
+		}
+		out[name] = info
+	}
+	return out
+}
+
 // DeleteResult 各侧的删除状态取值。
 const (
 	StatusDeleted = "deleted" // 该侧文件已删除
@@ -943,21 +1057,25 @@ func (a *App) DeleteSnapshot(name string) (*DeleteResult, error) {
 		result.Errors = append(result.Errors, "云端删除失败: "+err.Error())
 	} else {
 		result.Remote = StatusDeleted
+		// 旁文件跟随快照删除，失败不影响快照删除结果。
+		_ = client.Delete(remoteDir + "/" + snapshotMetaName(name))
 	}
 	return result, nil
 }
 
+// formatSize 把字节数转成紧凑的大小标签，单位与数字之间不留空格，
+// 快照卡片里可以直接接在存在位置后面。
 func formatSize(n int64) string {
 	const unit = 1024
 	if n < unit {
-		return fmt.Sprintf("%d B", n)
+		return fmt.Sprintf("%dB", n)
 	}
 	v := float64(n)
 	for _, u := range []string{"KB", "MB", "GB"} {
 		v /= unit
 		if v < unit {
-			return fmt.Sprintf("%.2f %s", v, u)
+			return fmt.Sprintf("%.2f%s", v, u)
 		}
 	}
-	return fmt.Sprintf("%.2f TB", v/unit)
+	return fmt.Sprintf("%.2fTB", v/unit)
 }

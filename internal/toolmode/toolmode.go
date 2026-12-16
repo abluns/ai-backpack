@@ -13,7 +13,7 @@ import (
 type Mode string
 
 const (
-	// ModeNone 表示两者都未安装，沿用旧通用逻辑。
+	// ModeNone 表示两者都未安装，按通用规则处理。
 	ModeNone Mode = "none"
 	// ModeCCSwitch 表示仅安装 CC Switch。
 	ModeCCSwitch Mode = "ccswitch"
@@ -23,8 +23,20 @@ const (
 	ModeConflict Mode = "conflict"
 )
 
+// Tone 是模式在界面上的状态基调。
+type Tone string
+
+const (
+	// ToneMuted 表示未检测到管理工具。
+	ToneMuted Tone = "muted"
+	// ToneActive 表示已接入管理工具。
+	ToneActive Tone = "active"
+	// ToneDanger 表示安装冲突。
+	ToneDanger Tone = "danger"
+)
+
 // conflictMessage 是双装冲突时统一展示的提示文案。
-const conflictMessage = "检测到 CC Switch 与 Magpie 同时安装。两者都会管理技能目录与链接，请卸载其中一个后点击“重新检测”。"
+const conflictMessage = "检测到 CC Switch 与 Magpie 同时安装，请卸载其中一个后重新检测。"
 
 // ErrConflict 表示检测到 CC Switch 与 Magpie 同时安装。
 var ErrConflict = errors.New(conflictMessage)
@@ -66,7 +78,7 @@ func (s Status) Mode() Mode {
 	}
 }
 
-// Normalize 把未知或空模式归一为 ModeNone（旧通用逻辑）。
+// Normalize 把未知或空模式归一为 ModeNone。
 func Normalize(m Mode) Mode {
 	switch m {
 	case ModeCCSwitch, ModeMagpie, ModeConflict:
@@ -90,6 +102,8 @@ func ccSwitchRestoreRules(linkHint string) []RestoreRule {
 // modePolicy 集中描述各模式对界面与备份/恢复流程的差异，新增模式只需改这一处。
 type modePolicy struct {
 	label               string
+	summary             string
+	tone                Tone
 	restoreHint         string
 	usesCCSwitch        bool
 	restoreSkipPrefixes []string
@@ -99,29 +113,37 @@ type modePolicy struct {
 var modePolicies = map[Mode]modePolicy{
 	ModeNone: {
 		label:        "通用模式",
+		summary:      "未检测到管理工具，按通用规则备份与恢复。",
+		tone:         ToneMuted,
 		usesCCSwitch: true,
 		restoreRules: ccSwitchRestoreRules("不由本软件重建；恢复完成后请在使用的技能管理工具里同步/修复链接"),
 	},
 	ModeCCSwitch: {
 		label:        "CC Switch 模式",
+		summary:      "已接入 CC Switch，按 CC Switch 规则备份与恢复，技能链接由其同步。",
+		tone:         ToneActive,
 		restoreHint:  "恢复完成后，请打开 CC Switch 界面点击一次同步/修复链接，补齐各工具目录里的技能链接。",
 		usesCCSwitch: true,
 		restoreRules: ccSwitchRestoreRules("不由本软件重建；恢复完成后在 CC Switch 界面点击一次同步/修复链接补齐"),
 	},
 	ModeMagpie: {
 		label:               "Magpie 模式",
+		summary:             "已接入 Magpie，按 Magpie 规则备份与恢复，技能链接由其同步。",
+		tone:                ToneActive,
 		restoreHint:         "恢复完成后，请启动 Magpie 并触发一次技能同步，补齐技能链接。",
 		usesCCSwitch:        false,
-		restoreSkipPrefixes: []string{"agents/skills/", "cc-switch/skills/"},
+		restoreSkipPrefixes: []string{"agents/skills/", "cc-switch/"},
 		restoreRules: []RestoreRule{
 			{Subject: "Magpie 资源库等配置", Detail: "只补入缺失的文件；同名且已存在的一律不动"},
 			{Subject: "MCP 配置", Detail: "只补入本机没有的服务器；同名服务器保留本机设置"},
-			{Subject: "旧 CC Switch 技能与配置表", Detail: "跳过不恢复；旧快照中的 agents/skills 技能需在 Magpie 中重新安装或手动迁移"},
+			{Subject: "CC Switch 数据", Detail: "技能、设置与配置表均跳过不恢复；技能需在 Magpie 中重新安装或手动迁移"},
 			{Subject: "技能链接", Detail: "不由本软件重建；恢复完成后在 Magpie 中触发一次技能同步补齐"},
 		},
 	},
 	ModeConflict: {
-		label: "安装冲突",
+		label:   "安装冲突",
+		summary: conflictMessage,
+		tone:    ToneDanger,
 	},
 }
 
@@ -135,6 +157,12 @@ func policyOf(m Mode) modePolicy {
 
 // Label 返回模式在界面上的中文名称。
 func (m Mode) Label() string { return policyOf(m).label }
+
+// Summary 返回模式在界面中的简短说明。
+func (m Mode) Summary() string { return policyOf(m).summary }
+
+// Tone 返回模式在界面中的状态基调。
+func (m Mode) Tone() Tone { return policyOf(m).tone }
 
 // RestoreHint 返回该模式下恢复完成后的操作提示；通用模式无提示。
 func (m Mode) RestoreHint() string { return policyOf(m).restoreHint }
