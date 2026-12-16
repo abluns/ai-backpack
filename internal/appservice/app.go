@@ -742,10 +742,11 @@ type RestoreResult struct {
 
 // SnapshotInfo 是恢复确认界面显示的快照摘要（来自快照内的 manifest）。
 type SnapshotInfo struct {
-	Device    string   `json:"device"`
-	CreatedAt string   `json:"createdAt"`
-	Files     int      `json:"files"`
-	Selection []string `json:"selection"`
+	Device      string   `json:"device"`
+	CreatedAt   string   `json:"createdAt"`
+	Files       int      `json:"files"`
+	Selection   []string `json:"selection"`
+	HasCCSwitch bool     `json:"hasCCSwitch,omitempty"`
 
 	// LocalCached 表示本次恢复前本地已有该快照，直接用了本地副本、没有重新下载。
 	LocalCached bool `json:"localCached,omitempty"`
@@ -764,10 +765,11 @@ func peekData(data []byte, key string) (*SnapshotInfo, error) {
 		return nil, err
 	}
 	return &SnapshotInfo{
-		Device:    pi.Device,
-		CreatedAt: pi.CreatedAt,
-		Files:     pi.Files,
-		Selection: pi.Selection,
+		Device:      pi.Device,
+		CreatedAt:   pi.CreatedAt,
+		Files:       pi.Files,
+		Selection:   pi.Selection,
+		HasCCSwitch: pi.HasCCSwitch,
 	}, nil
 }
 

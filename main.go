@@ -3103,6 +3103,11 @@ func (a *app) restoreConfirmView(c *ui.Context) {
 			ui.Text(c, "恢复规则").Bold()
 			ui.Form(c, func() {
 				for _, rule := range a.mode.RestoreRules() {
+					// Magpie 模式下，快照里没有 CC Switch 数据时不展示跳过说明，
+					// 避免纯 Magpie 快照的恢复弹框出现无关的 CC Switch 文字。
+					if rule.Subject == toolmode.CCSwitchRuleSubject && info != nil && !info.HasCCSwitch {
+						continue
+					}
 					restoreRule(c, rule.Subject, rule.Detail)
 				}
 			})

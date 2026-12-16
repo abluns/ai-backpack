@@ -89,7 +89,7 @@ Magpie 模式下不展示也不收集「Skills 技能库（`~/.agents/skills`）
 
 ```powershell
 python build.py              # 版本号取自 internal/config 的 AppVersion
-python build.py 1.0.9        # 指定版本号
+python build.py 1.1.0        # 指定版本号
 python build.py --fix        # 先 gofmt / goimports 再构建
 python build.py --skip-tests # 跳过单元测试
 python build.py --check      # 只做检查与测试，不产出二进制

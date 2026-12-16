@@ -38,6 +38,10 @@ const (
 // conflictMessage 是双装冲突时统一展示的提示文案。
 const conflictMessage = "检测到 CC Switch 与 Magpie 同时安装，请卸载其中一个后重新检测。"
 
+// CCSwitchRuleSubject 是恢复规则里“CC Switch 数据”条目的主题名，
+// 界面按快照内容决定是否展示该条目时以此识别。
+const CCSwitchRuleSubject = "CC Switch 数据"
+
 // ErrConflict 表示检测到 CC Switch 与 Magpie 同时安装。
 var ErrConflict = errors.New(conflictMessage)
 
@@ -136,7 +140,7 @@ var modePolicies = map[Mode]modePolicy{
 		restoreRules: []RestoreRule{
 			{Subject: "Magpie 资源库等配置", Detail: "只补入缺失的文件；同名且已存在的一律不动"},
 			{Subject: "MCP 配置", Detail: "只补入本机没有的服务器；同名服务器保留本机设置"},
-			{Subject: "CC Switch 数据", Detail: "技能、设置与配置表均跳过不恢复；技能需在 Magpie 中重新安装或手动迁移"},
+			{Subject: CCSwitchRuleSubject, Detail: "技能、设置与配置表均跳过不恢复；技能需在 Magpie 中重新安装或手动迁移"},
 			{Subject: "技能链接", Detail: "不由本软件重建；恢复完成后在 Magpie 中触发一次技能同步补齐"},
 		},
 	},
